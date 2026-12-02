@@ -86,9 +86,9 @@ namespace etl
             m_reconnect_pending = false;
 
             if (m_client.connected()) {
-                // Штатное отключение брокер не считает «пропажей», поэтому offline
-                // публикуем сами — иначе в статусе останется висеть online
-                if (m_will_topic[0] != '\0') {
+                // Штатное отключение брокер не считает «пропажей», поэтому для
+                // топика доступности offline публикуем сами
+                if (m_online_echo && m_will_topic[0] != '\0') {
                     m_client.publish(m_will_topic, m_will_qos, true, "offline");
                 }
                 m_client.disconnect();
@@ -197,12 +197,14 @@ namespace etl
 
             m_reconnect_pending = false;
             m_reconnect_delay = 0;
-            set_status(status_t::connected);
 
-            // Парный к will: пока устройство на связи, брокер держит online
-            if (m_will_topic[0] != '\0') {
+            // Эхо доступности — до оповещения подписчиков: иначе клиент успеет
+            // опубликовать своё состояние, и "online" его перезапишет
+            if (m_online_echo && m_will_topic[0] != '\0') {
                 m_client.publish(m_will_topic, m_will_qos, true, "online");
             }
+
+            set_status(status_t::connected);
         }
 
         void manager::on_disconnect(espMqttClientTypes::DisconnectReason reason)

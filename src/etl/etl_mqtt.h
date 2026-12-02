@@ -68,6 +68,14 @@ namespace etl
             void set_will(const char* topic, const char* payload,
                           uint8_t qos = 1, bool retained = true);
 
+            /**
+             * @brief Публиковать в will-топик "online" при подключении и "offline"
+             *        при штатном stop(). Имеет смысл, только если топик will —
+             *        это топик доступности. По умолчанию выключено: will-топик
+             *        может быть и топиком состояния
+             */
+            void set_online_echo(bool enabled) { m_online_echo = enabled; }
+
             bool begin();
             void stop();
 
@@ -121,6 +129,7 @@ namespace etl
             char     m_will_payload[32] = "";
             uint8_t  m_will_qos = 1;
             bool     m_will_retained = true;
+            bool     m_online_echo = false;
 
             bool     m_configured = false;
             bool     m_reconnect_pending = false;
