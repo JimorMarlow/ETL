@@ -10,7 +10,7 @@
  * - Асинхронная работа без блокировок через tick()
  * - Автопереподключение при разрывах соединения
  * - Система уведомлений о смене статуса через callback'и
- * - Наследуется от etl::settings::notify для подписки на изменения настроек
+ * - Наследуется от etl::settings::notify<status_t> для уведомления о смене статуса
  *
  * @note Код будет перемещён в библиотеку ETL после отладки
  */
@@ -76,11 +76,6 @@ namespace etl
             bool connected = false;    ///< Флаг: подключено к этой сети
         };
 
-        /**
-         * @brief Callback тип для уведомлений о смене статуса
-         * @param new_status Новый статус подключения
-         */
-        using status_callback_t = std::function<void(status_t new_status)>;
 
         /**
          * @brief Менеджер WiFi подключений
@@ -88,7 +83,7 @@ namespace etl
          * Отвечает за управление WiFi подключениями в различных режимах,
          * обработку разрывов соединения и уведомление подписчиков.
          *
-         * Наследуется от etl::settings::notify для использования механизма подписок.
+         * Наследуется от etl::settings::notify<status_t> для использования механизма подписок.
          * Подписчики (mqtt, webui) получают уведомления об изменении статуса WiFi.
          *
          * Пример использования:
@@ -102,7 +97,7 @@ namespace etl
          * }
          * @endcode
          */
-        class manager : public etl::settings::notify
+        class manager : public etl::settings::notify<status_t, 4>
         {
         public:
             /**
@@ -214,22 +209,6 @@ namespace etl
              */
             virtual int32_t scan_networks(etl::vector<scan_result_t>& results);
 
-            /**
-             * @brief Подписаться на уведомления о смене статуса
-             *
-             * @param id Идентификатор подписчика
-             * @param cb Функция обратного вызова
-             * @return true при успешной подписке
-             */
-            virtual bool subscribe_status(etl::settings::sender_id id, status_callback_t cb);
-
-            /**
-             * @brief Отписаться от уведомлений о статусе
-             *
-             * @param id Идентификатор подписчика
-             * @return true если подписка была найдена и удалена
-             */
-            virtual bool unsubscribe_status(etl::settings::sender_id id);
 
             /**
              * @brief Обновить конфигурацию WiFi
@@ -289,12 +268,6 @@ namespace etl
              */
             virtual void update_status();
 
-            /**
-             * @brief Уведомить подписчиков о смене статуса
-             *
-             * @param new_status Новый статус
-             */
-            virtual void notify_status_change(status_t new_status);
 
             /**
              * @brief Получить тип шифрования из WiFi.encryptionType()
@@ -333,9 +306,6 @@ namespace etl
             etl::vector<scan_result_t> m_scan_cache;                ///< Кэш результатов сканирования
             uint32_t m_scan_timestamp = 0;                          ///< Время последнего сканирования
 
-            // Callback'и для статуса WiFi (используем наследуемый механизм etl::settings::notify)
-            // + собственные callback'и для статуса WiFi
-            std::function<void(status_t)> m_status_callbacks[static_cast<uint8_t>(etl::settings::sender_id::count)]; ///< Подписчики на статус
 
             // mDNS
             bool m_mdns_initialized = false;                        ///< Флаг инициализации mDNS

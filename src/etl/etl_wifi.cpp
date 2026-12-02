@@ -73,7 +73,7 @@ namespace etl
                     // Инициализация mDNS
                     init_mdns(m_config.hostname);
 
-                    notify_status_change(m_status);
+                    notify_changed(m_status);
                     return true;
                 }
             }
@@ -84,12 +84,12 @@ namespace etl
             {
                 m_mode = mode_t::ap;
                 m_status = status_t::ap_mode;
-                notify_status_change(m_status);
+                notify_changed(m_status);
                 return true;
             }
 
             m_status = status_t::error;
-            notify_status_change(m_status);
+            notify_changed(m_status);
             return false;
         }
 
@@ -137,7 +137,7 @@ namespace etl
                     // Соединение потеряно
                     Serial.println(F("[etl::wifi::manager] WiFi connection lost"));
                     m_status = status_t::disconnected;
-                    notify_status_change(m_status);
+                    notify_changed(m_status);
 
                     // Начинаем переподключение
                     m_reconnect_attempts = 0;
@@ -185,7 +185,7 @@ namespace etl
             // Начинаем подключение
             WiFi.begin(ssid.c_str(), password.c_str());
             m_status = status_t::connecting;
-            notify_status_change(m_status);
+            notify_changed(m_status);
 
             // Ждём подключения
             uint32_t start_time = millis();
@@ -204,7 +204,7 @@ namespace etl
                 init_mdns(m_config.hostname);
 
                 Serial.printf("[etl::wifi::manager] Connected, IP: %s\n", WiFi.localIP().toString().c_str());
-                notify_status_change(m_status);
+                notify_changed(m_status);
                 return true;
             }
 
@@ -213,7 +213,7 @@ namespace etl
             m_status = status_t::error;
             m_reconnect_pending = true;
             m_last_reconnect_time = millis();
-            notify_status_change(m_status);
+            notify_changed(m_status);
             return false;
         }
 
@@ -227,7 +227,7 @@ namespace etl
             m_status = status_t::disconnected;
             m_reconnect_attempts = 0;
             m_reconnect_pending = false;
-            notify_status_change(m_status);
+            notify_changed(m_status);
         }
 
         // ============================================================================
@@ -259,7 +259,7 @@ namespace etl
 
             m_mode = mode_t::ap;
             m_status = status_t::ap_mode;
-            notify_status_change(m_status);
+            notify_changed(m_status);
 
             // Инициализация mDNS
             init_mdns(m_config.hostname);
@@ -299,7 +299,7 @@ namespace etl
 
             // Обновляем статус
             update_status();
-            notify_status_change(m_status);
+            notify_changed(m_status);
 
             return true;
         }
@@ -411,35 +411,6 @@ namespace etl
             m_scan_timestamp = now;
             results = m_scan_cache;
             return results.size();
-        }
-
-        // ============================================================================
-        // Callback'и
-        // ============================================================================
-
-        bool manager::subscribe_status(etl::settings::sender_id id, status_callback_t cb)
-        {
-            uint8_t idx = static_cast<uint8_t>(id);
-            if (idx >= static_cast<uint8_t>(etl::settings::sender_id::count)) return false;
-            if (id == etl::settings::sender_id::broadcast) return false;
-
-            m_status_callbacks[idx] = std::move(cb);
-            Serial.printf("[etl::wifi::manager] Status subscribed for id: %d\n", idx);
-            return true;
-        }
-
-        bool manager::unsubscribe_status(etl::settings::sender_id id)
-        {
-            uint8_t idx = static_cast<uint8_t>(id);
-            if (idx >= static_cast<uint8_t>(etl::settings::sender_id::count)) return false;
-
-            if (m_status_callbacks[idx])
-            {
-                m_status_callbacks[idx] = nullptr;
-                Serial.printf("[etl::wifi::manager] Status unsubscribed for id: %d\n", idx);
-                return true;
-            }
-            return false;
         }
 
         // ============================================================================
@@ -574,18 +545,7 @@ namespace etl
             if (new_status != m_status)
             {
                 m_status = new_status;
-                notify_status_change(m_status);
-            }
-        }
-
-        void manager::notify_status_change(status_t new_status)
-        {
-            for (uint8_t i = 0; i < static_cast<uint8_t>(etl::settings::sender_id::count); ++i)
-            {
-                if (m_status_callbacks[i])
-                {
-                    m_status_callbacks[i](new_status);
-                }
+                notify_changed(m_status);
             }
         }
 
@@ -628,7 +588,7 @@ namespace etl
                 m_status = status_t::ap_mode;
                 m_reconnect_attempts = 0;
                 m_reconnect_pending = false;
-                notify_status_change(m_status);
+                notify_changed(m_status);
                 return;
             }
 
@@ -640,7 +600,7 @@ namespace etl
 
             m_status = status_t::connecting;
             WiFi.reconnect();
-            notify_status_change(m_status);
+            notify_changed(m_status);
 
             // Ждём немного результата
             uint32_t start_time = millis();
@@ -654,14 +614,14 @@ namespace etl
                 m_status = (m_mode == mode_t::ap_sta) ? status_t::ap_sta_mode : status_t::connected_sta;
                 m_reconnect_attempts = 0;
                 m_reconnect_pending = false;
-                notify_status_change(m_status);
+                notify_changed(m_status);
                 Serial.println(F("[etl::wifi::manager] Reconnected successfully"));
             }
             else
             {
                 m_status = status_t::disconnected;
                 m_reconnect_pending = true;
-                notify_status_change(m_status);
+                notify_changed(m_status);
             }
         }
 

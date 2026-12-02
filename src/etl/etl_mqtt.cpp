@@ -98,10 +98,10 @@ namespace etl
             m_wifi_client = WiFiClient();
 
             // Отписка от WiFi менеджера
-            if (m_wifi_manager && m_wifi_subscribed)
+            if (m_wifi_manager && m_wifi_subscription.valid())
             {
-                m_wifi_manager->unsubscribe_status(etl::settings::sender_id::mqtt);
-                m_wifi_subscribed = false;
+                m_wifi_manager->unsubscribe(m_wifi_subscription);
+                m_wifi_subscription = {};
             }
 
             // Очистка подписок
@@ -146,7 +146,7 @@ namespace etl
                 // Соединение потеряно
                 Serial.println(F("[etl::mqtt::manager] MQTT connection lost"));
                 m_status = status_t::disconnected;
-                notify_status_change(m_status);
+                notify_changed(m_status);
             }
         }
 
@@ -178,7 +178,7 @@ namespace etl
             }
 
             m_status = status_t::disconnected;
-            notify_status_change(m_status);
+            notify_changed(m_status);
         }
 
         // ============================================================================
@@ -306,38 +306,14 @@ namespace etl
             m_message_callback = std::move(cb);
         }
 
-        bool manager::subscribe_status(etl::settings::sender_id id, status_callback_t cb)
-        {
-            uint8_t idx = static_cast<uint8_t>(id);
-            if (idx >= static_cast<uint8_t>(etl::settings::sender_id::count)) return false;
-            if (id == etl::settings::sender_id::broadcast) return false;
-
-            m_status_callbacks[idx] = std::move(cb);
-            Serial.printf("[etl::mqtt::manager] Status subscribed for id: %d\n", idx);
-            return true;
-        }
-
-        bool manager::unsubscribe_status(etl::settings::sender_id id)
-        {
-            uint8_t idx = static_cast<uint8_t>(id);
-            if (idx >= static_cast<uint8_t>(etl::settings::sender_id::count)) return false;
-
-            if (m_status_callbacks[idx])
-            {
-                m_status_callbacks[idx] = nullptr;
-                Serial.printf("[etl::mqtt::manager] Status unsubscribed for id: %d\n", idx);
-                return true;
-            }
-            return false;
-        }
 
         void manager::set_wifi_manager(etl::shared_ptr<etl::wifi::manager> wifi_mgr)
         {
             // Отписка от предыдущего менеджера
-            if (m_wifi_manager && m_wifi_subscribed)
+            if (m_wifi_manager && m_wifi_subscription.valid())
             {
-                m_wifi_manager->unsubscribe_status(etl::settings::sender_id::mqtt);
-                m_wifi_subscribed = false;
+                m_wifi_manager->unsubscribe(m_wifi_subscription);
+                m_wifi_subscription = {};
             }
 
             m_wifi_manager = wifi_mgr;
@@ -345,13 +321,9 @@ namespace etl
             // Подписка на уведомления от нового менеджера
             if (m_wifi_manager)
             {
-                auto cb = [this](etl::wifi::status_t status) {
-                    this->on_wifi_status_changed(status);
-                };
-
-                if (m_wifi_manager->subscribe_status(etl::settings::sender_id::mqtt, cb))
+                m_wifi_subscription = m_wifi_manager->subscribe_member<manager, &manager::on_wifi_status_changed>(this);
+                if (m_wifi_subscription.valid())
                 {
-                    m_wifi_subscribed = true;
                     Serial.println(F("[etl::mqtt::manager] Subscribed to WiFi manager status"));
 
                     // Обновляем текущий статус WiFi
@@ -382,7 +354,7 @@ namespace etl
 
             m_status = status_t::connecting;
             m_last_reconnect_time = millis();
-            notify_status_change(m_status);
+            notify_changed(m_status);
 
             Serial.printf("[etl::mqtt::manager] Connecting to MQTT: %s:%d as %s\n",
                           m_config.broker_host, m_config.broker_port, m_config.client_id);
@@ -422,14 +394,14 @@ namespace etl
                 resubscribe_all();
 
                 Serial.println(F("[etl::mqtt::manager] Connected to MQTT broker"));
-                notify_status_change(m_status);
+                notify_changed(m_status);
                 return true;
             }
 
             int state = m_mqtt_client->state();
             Serial.printf("[etl::mqtt::manager] MQTT connection failed, state: %d\n", state);
             m_status = status_t::error;
-            notify_status_change(m_status);
+            notify_changed(m_status);
             return false;
         }
 
@@ -469,16 +441,6 @@ namespace etl
             }
         }
 
-        void manager::notify_status_change(status_t new_status)
-        {
-            for (uint8_t i = 0; i < static_cast<uint8_t>(etl::settings::sender_id::count); ++i)
-            {
-                if (m_status_callbacks[i])
-                {
-                    m_status_callbacks[i](new_status);
-                }
-            }
-        }
 
         void manager::on_wifi_status_changed(etl::wifi::status_t wifi_status)
         {
@@ -498,7 +460,7 @@ namespace etl
                     m_mqtt_client->disconnect();
                 }
                 m_status = status_t::disconnected;
-                notify_status_change(m_status);
+                notify_changed(m_status);
             }
 
             // Если WiFi подключился - пытаемся подключить MQTT

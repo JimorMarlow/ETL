@@ -61,11 +61,6 @@ namespace etl
          */
         using message_callback_t = std::function<void(const String& topic, const String& payload, size_t length)>;
 
-        /**
-         * @brief Callback для уведомлений о смене статуса
-         * @param new_status Новый статус
-         */
-        using status_callback_t = std::function<void(status_t new_status)>;
 
         /**
          * @brief Конфигурация MQTT подключения
@@ -128,7 +123,7 @@ namespace etl
          * }
          * @endcode
          */
-        class manager
+        class manager : public etl::settings::notify<status_t, 4>
         {
         public:
             /**
@@ -229,22 +224,6 @@ namespace etl
              */
             virtual void set_message_callback(message_callback_t cb);
 
-            /**
-             * @brief Подписаться на уведомления о смене статуса
-             *
-             * @param id Идентификатор подписчика
-             * @param cb Функция обратного вызова
-             * @return true при успешной подписке
-             */
-            virtual bool subscribe_status(etl::settings::sender_id id, status_callback_t cb);
-
-            /**
-             * @brief Отписаться от уведомлений о статусе
-             *
-             * @param id Идентификатор подписчика
-             * @return true если подписка была найдена и удалена
-             */
-            virtual bool unsubscribe_status(etl::settings::sender_id id);
 
             /**
              * @brief Установить ссылку на WiFi менеджер
@@ -288,11 +267,6 @@ namespace etl
              */
             virtual void on_mqtt_message(char* topic, byte* payload, unsigned int length);
 
-            /**
-             * @brief Уведомить подписчиков о смене статуса
-             * @param new_status Новый статус
-             */
-            virtual void notify_status_change(status_t new_status);
 
             /**
              * @brief Обработчик изменения статуса WiFi
@@ -318,7 +292,7 @@ namespace etl
 
             // WiFi менеджер
             etl::shared_ptr<etl::wifi::manager> m_wifi_manager;     ///< Указатель на WiFi менеджер
-            bool m_wifi_subscribed = false;                         ///< Флаг подписки на статус WiFi
+            etl::settings::subscription m_wifi_subscription;        ///< Подписка на статус WiFi
 
             // PubSubClient
             WiFiClient m_wifi_client;                               ///< WiFi клиент для PubSubClient
@@ -339,7 +313,6 @@ namespace etl
 
             // Callback'и
             message_callback_t m_message_callback;                  ///< Callback на входящие сообщения
-            status_callback_t m_status_callbacks[static_cast<uint8_t>(etl::settings::sender_id::count)]; ///< Подписчики на статус
 
             // WiFi статус
             bool m_wifi_connected = false;                          ///< Флаг наличия WiFi подключения

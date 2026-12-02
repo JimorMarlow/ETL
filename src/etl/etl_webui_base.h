@@ -388,8 +388,7 @@ namespace etl
 
             // WiFi менеджер (опционально)
             etl::shared_ptr<etl::wifi::manager> m_wifi_manager;     ///< Указатель на внешний WiFi менеджер
-            etl::settings::sender_id m_wifi_subscriber_id;          ///< Идентификатор подписчика на статус WiFi
-            bool m_subscribed_to_wifi_status = false;               ///< Флаг подписки на статус WiFi
+            etl::optional<etl::settings::subscription> m_wifi_subscription;  ///< Подписка на статус WiFi
 
             // Флаги отложенных callback'ов (выполняются в tick() после завершения обработки запроса)
             volatile bool m_pending_settings_cb = false;    ///< Ожидание callback настроек
@@ -399,9 +398,6 @@ namespace etl
             static const uint8_t PENDING_CB_TICKS = 10;     ///< Сколько тиков ждать перед callback (достаточно для отправки ответа)
 
         private:
-            // Статические члены для callback
-            inline static uint8_t s_instance_counter = 0;                   ///< Счётчик экземпляров для генерации subscriber_id
-
             /**
              * @brief Создать локальный экземпляр WiFi менеджера если не установлен внешний
              */

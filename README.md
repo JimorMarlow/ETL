@@ -42,6 +42,20 @@ Note to Alex Gyver:
 
 ## Version Hystory | История версий
 
+### v2.0.0 рефакторинг etl::settings::notify (2026-12-02)
+
+- `notify` переписан на шаблон `notify<TEvent, MaxSubscribers>`: без `std::function` и без выделения памяти на подписку
+- подписка — дескриптор `subscription{slot, generation}`: несколько подписчиков на одно событие, отписка по дескриптору, защита от повторной отписки
+- отписка из собственного callback безопасна (удаление откладывается до конца рассылки)
+- вложенная рассылка (`set()` из callback) не размножается рекурсивно
+- каждое событие получают все подписчики, включая источник изменения
+- `sender_id`: удалены `broadcast`, `count` и `user1..user3`; добавлен `ntp` (синхронизация времени по NTP)
+- `to_string()` генерируется из единого списка `ETL_SETTINGS_SENDER_ID_LIST` (X-macro)
+- `wifi::manager` и `mqtt::manager` используют `notify<status_t>`; ручные `subscribe_status` и массивы `std::function` удалены
+- `etl_webui_base`: подписка на статус WiFi по дескриптору, убраны сгенерированный `user1 + n % 3` и счётчик экземпляров
+- тесты: подписки на одно событие, ёмкость, отписка из callback, вложенная рассылка
+- **BREAKING**: код с `subscribe(sender_id, std::function)` переводится на `subscribe(ctx, fn)` или `subscribe_member<Class, &Class::method>`
+
 ### v1.1.5 fix: -Wformat в printf: приведение аргументов к типам спецификаторов
 
 ### v1.1.4 AGENTS.md: платформенный код только через ETL_ESP32/ETL_ESP8266 (2026-11-19)

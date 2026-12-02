@@ -204,10 +204,10 @@ namespace etl
             Serial.println(F("[WiFiSetup] Stopping..."));
 
             // Отписка от WiFi менеджера
-            if (m_wifi_manager && m_subscribed_to_wifi_status)
+            if (m_wifi_manager && m_wifi_subscription.has_value())
             {
-                m_wifi_manager->unsubscribe_status(m_wifi_subscriber_id);
-                m_subscribed_to_wifi_status = false;
+                m_wifi_manager->unsubscribe(*m_wifi_subscription);
+                m_wifi_subscription.reset();
                 Serial.println(F("[WiFiSetup] Unsubscribed from WiFi manager"));
             }
 
@@ -472,10 +472,10 @@ namespace etl
         void web_server_base_t::set_wifi_manager(etl::shared_ptr<etl::wifi::manager> wifi_mgr)
         {
             // Отписка от предыдущего менеджера
-            if (m_wifi_manager && m_subscribed_to_wifi_status)
+            if (m_wifi_manager && m_wifi_subscription.has_value())
             {
-                m_wifi_manager->unsubscribe_status(m_wifi_subscriber_id);
-                m_subscribed_to_wifi_status = false;
+                m_wifi_manager->unsubscribe(*m_wifi_subscription);
+                m_wifi_subscription.reset();
             }
 
             m_wifi_manager = wifi_mgr;
@@ -483,17 +483,10 @@ namespace etl
             // Подписка на уведомления от нового менеджера
             if (m_wifi_manager)
             {
-                m_wifi_subscriber_id = static_cast<etl::settings::sender_id>(
-                    static_cast<uint8_t>(etl::settings::sender_id::user1) + (s_instance_counter++ % 3)
-                );
-
-                auto cb = [this](etl::wifi::status_t status) {
-                    this->on_wifi_status_changed(status);
-                };
-
-                if (m_wifi_manager->subscribe_status(m_wifi_subscriber_id, cb))
+                auto sub = m_wifi_manager->subscribe_member<web_server_base_t, &web_server_base_t::on_wifi_status_changed>(this);
+                if (sub.valid())
                 {
-                    m_subscribed_to_wifi_status = true;
+                    m_wifi_subscription = sub;
                     Serial.println(F("[WebUI] Subscribed to WiFi manager status changes"));
                 }
             }

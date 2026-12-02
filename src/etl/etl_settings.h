@@ -47,112 +47,177 @@ namespace etl
         // Получить режим трассировки
         inline trace_mode_t get_trace_mode() { return _trace_mode; }
 
-        // Идентификаторы источников изменений настроек
+        // Единый список источников событий: из него генерируются и enum, и to_string(),
+        // поэтому они не могут разойтись. Новый источник добавляется здесь одной строкой.
+#define ETL_SETTINGS_SENDER_ID_LIST(X)  \
+    X(system, "system")                 \
+    X(webui,  "webui")                  \
+    X(setup,  "setup")                  \
+    X(view,   "view")                   \
+    X(wifi,   "wifi")                   \
+    X(mqtt,   "mqtt")                   \
+    X(ntp,    "ntp")
+
+#define ETL_SETTINGS_SENDER_ID_ENUM(name, text) name,
+#define ETL_SETTINGS_SENDER_ID_TEXT(name, text) case sender_id::name: return text;
+
+        // Источник события — только метка, слотов подписчиков здесь больше нет
         enum class sender_id : uint8_t
         {
-            broadcast = 0,  // Широковещательная рассылка (системный)
-            system = 1,     // Главное приложение (датчики, автоматика)
-            webui,          // Веб-интерфейс (обновление от пользователя)
-            setup,          // Сервер настроек
-            view,           // Пользовательский интерфейс
-            wifi,           // Менеджер wifi соединения
-            mqtt,           // MQTT протокол
-            user1,          // Пользовательское расширение 1
-            user2,          // Пользовательское расширение 2
-            user3,          // Пользовательское расширение 3
-            count           // Счётчик для валидации (не используется клиентами)
+            ETL_SETTINGS_SENDER_ID_LIST(ETL_SETTINGS_SENDER_ID_ENUM)
         };
 
-        String to_string(sender_id id); // NOTE: после добавления нового sender_id - нужно обновить эту функцию
+        String to_string(sender_id id);
 
-        // Тип callback'а для уведомления об изменениях
-        using change_callback = std::function<void(sender_id)>;
+        // Дескриптор подписки: номер слота и поколение (защита от повторного unsubscribe)
+        struct subscription
+        {
+            uint8_t slot = 0xFF;
+            uint8_t generation = 0;
 
-        // Базовый класс для организации подписки на изменения
+            bool valid() const { return slot != 0xFF; }
+        };
+
+        // Базовый класс для подписки на события.
+        // Память не выделяется: ёмкость задана шаблоном, callback — функция плюс контекст.
+        // Каждое событие получают все подписчики, включая источник изменения.
+        template <typename TEvent, uint8_t MaxSubscribers = 4>
         class notify
         {
-        protected:
-            // Статический массив указателей на callback'и (nullptr = не зарегистрирован)
-            change_callback* _notify[static_cast<uint8_t>(sender_id::count)] = {nullptr};
-
         public:
-            virtual ~notify()
+            using callback_t = void (*)(void* ctx, TEvent event);
+
+            static_assert(MaxSubscribers > 0, "notify: MaxSubscribers must be > 0");
+            static_assert(MaxSubscribers < 0xFF, "notify: MaxSubscribers must be < 255");
+
+            notify() = default;
+            notify(const notify&) = delete;
+            notify& operator=(const notify&) = delete;
+            virtual ~notify() = default;
+
+            // Подписаться: контекст и функция сохраняются в свободном слоте
+            subscription subscribe(void* ctx, callback_t fn)
             {
-                for (uint8_t i = 0; i < static_cast<uint8_t>(sender_id::count); ++i) {
-                    delete _notify[i];
-                    _notify[i] = nullptr;
-                }
-            }
+                if (fn == nullptr) return subscription{};
 
-            // Зарегистрировать callback для источника изменений
-            // Возвращает true при успешной регистрации
-            // ВАЖНО: клиент обязан вызвать unsubscribe() при уничтожении объекта
-            bool subscribe(sender_id id, change_callback cb)
-            {
-                uint8_t idx = static_cast<uint8_t>(id);
-                if (idx >= static_cast<uint8_t>(sender_id::count)) return false;
-                if (id == sender_id::broadcast) return false;  // broadcast не регистрируется
-
-                // Удаляем предыдущий callback если был
-                delete _notify[idx];
-                _notify[idx] = nullptr;
-
-                // Создаём новый callback в куче
-                _notify[idx] = new (std::nothrow) change_callback(std::move(cb));
-                return _notify[idx] != nullptr;
-            }
-
-            // Удалить callback источника
-            // Возвращает true если callback был найден и удалён
-            bool unsubscribe(sender_id id)
-            {
-                uint8_t idx = static_cast<uint8_t>(id);
-                if (idx >= static_cast<uint8_t>(sender_id::count)) return false;
-
-                if (_notify[idx] != nullptr) {
-                    delete _notify[idx];
-                    _notify[idx] = nullptr;
-                    return true;
-                }
-                return false;
-            }
-
-            // Проверка регистрации callback'а для источника
-            bool is_subscribed(sender_id id) const
-            {
-                uint8_t idx = static_cast<uint8_t>(id);
-                if (idx >= static_cast<uint8_t>(sender_id::count)) return false;
-                return _notify[idx] != nullptr;
-            }
-
-        protected:
-            // Рассылка нотификаций всем подписчикам кроме исключённого источника
-            void notify_changed(sender_id excluded_source)
-            {
-                uint8_t count = static_cast<uint8_t>(sender_id::count);
-
-                for (uint8_t i = 0; i < count; ++i)
+                for (uint8_t i = 0; i < MaxSubscribers; ++i)
                 {
-                    sender_id id = static_cast<sender_id>(i);
-
-                    // Если source != broadcast - пропускаем broadcast
-                    if (excluded_source != sender_id::broadcast && id == sender_id::broadcast) continue;
-
-                    // Пропускаем источник изменений (кроме broadcast - он получает всё)
-                    if (excluded_source != sender_id::broadcast && id == excluded_source) continue;
-
-                    // Проверяем наличие callback'а
-                    if (_notify[i] != nullptr) {
-                        // Вызываем callback напрямую (исключения на ESP отключены)
-                        (*_notify[i])(excluded_source);
+                    if (_entries[i].fn == nullptr)
+                    {
+                        _entries[i].ctx = ctx;
+                        _entries[i].fn = fn;
+                        _entries[i].generation = advance(_entries[i].generation);
+                        return subscription{i, _entries[i].generation};
                     }
                 }
+                return subscription{};   // свободных слотов нет
             }
+
+            // Подписка методом класса: subscribe_member<Class, &Class::method>(this)
+            template <typename TOwner, void (TOwner::*Method)(TEvent)>
+            subscription subscribe_member(TOwner* owner)
+            {
+                return subscribe(owner, [](void* ctx, TEvent event) {
+                    (static_cast<TOwner*>(ctx)->*Method)(event);
+                });
+            }
+
+            // Отписаться: безопасно в том числе из своего же callback
+            bool unsubscribe(subscription s)
+            {
+                if (!s.valid() || s.slot >= MaxSubscribers) return false;
+
+                entry_t& e = _entries[s.slot];
+                if (e.fn == nullptr || e.generation != s.generation) return false;
+
+                if (_dispatching)
+                {
+                    e.pending_remove = true;    // удалим после завершения рассылки
+                }
+                else
+                {
+                    clear(s.slot);
+                }
+                return true;
+            }
+
+            bool is_subscribed(subscription s) const
+            {
+                if (!s.valid() || s.slot >= MaxSubscribers) return false;
+                const entry_t& e = _entries[s.slot];
+                return e.fn != nullptr && e.generation == s.generation && !e.pending_remove;
+            }
+
+            uint8_t subscribed_count() const
+            {
+                uint8_t count = 0;
+                for (uint8_t i = 0; i < MaxSubscribers; ++i)
+                {
+                    if (_entries[i].fn != nullptr && !_entries[i].pending_remove) ++count;
+                }
+                return count;
+            }
+
+        protected:
+            // Рассылка события всем подписчикам
+            void notify_changed(TEvent event)
+            {
+                if (_dispatching)
+                {
+                    // Вызов set() из callback: рассылку не размножаем
+                    if (_nested_dropped < 0xFF) ++_nested_dropped;
+                    return;
+                }
+
+                _dispatching = true;
+                for (uint8_t i = 0; i < MaxSubscribers; ++i)
+                {
+                    if (_entries[i].fn != nullptr && !_entries[i].pending_remove)
+                    {
+                        _entries[i].fn(_entries[i].ctx, event);
+                    }
+                }
+                for (uint8_t i = 0; i < MaxSubscribers; ++i)
+                {
+                    if (_entries[i].pending_remove) clear(i);
+                }
+                _dispatching = false;
+            }
+
+            // Сколько вложенных рассылок отброшено (для диагностики)
+            uint8_t nested_dropped() const { return _nested_dropped; }
+
+        private:
+            struct entry_t
+            {
+                void* ctx = nullptr;
+                callback_t fn = nullptr;
+                uint8_t generation = 0;
+                bool pending_remove = false;
+            };
+
+            static uint8_t advance(uint8_t generation)
+            {
+                ++generation;
+                return (generation == 0) ? 1 : generation;
+            }
+
+            void clear(uint8_t slot)
+            {
+                _entries[slot].ctx = nullptr;
+                _entries[slot].fn = nullptr;
+                _entries[slot].pending_remove = false;
+                _entries[slot].generation = advance(_entries[slot].generation);
+            }
+
+            entry_t _entries[MaxSubscribers];
+            bool    _dispatching = false;
+            uint8_t _nested_dropped = 0;
         };
 
         // Управление всеми настройками
         template<typename T>
-        class data : public notify
+        class data : public notify<sender_id, 4>
         {
         protected:
             String   _path; // Путь к файлу для сохранения настроек

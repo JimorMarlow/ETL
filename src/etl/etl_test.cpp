@@ -1145,134 +1145,185 @@ namespace unittest {
         TEST_EQUAL(v3.weather.humidity, v2.weather.humidity, "default settings weather.humidity");
 
         // Работа с callback'ами
-        struct callback_count_t {
-           int system = 0;     
-           int webui = 0;
-           int view = 0;
+        struct callback_ctx_t {
+            int calls = 0;
+            etl::settings::sender_id last = etl::settings::sender_id::system;
         };
-        
+
+        // Один обработчик на всех: важен только контекст
+        auto on_settings_changed = [](void* ctx, etl::settings::sender_id source) {
+            auto* counter = static_cast<callback_ctx_t*>(ctx);
+            counter->calls++;
+            counter->last = source;
+        };
+
         // Проверка работы с данными, которые сохраняются в постоянной памяти
         {
-            callback_count_t cb_count; // Счетчик колбэков для отладки
+            callback_ctx_t sys_cb, web_cb, view_cb;
 
-            // Считывание настроек из постоянной памяти
-            etl::settings::data<settings::data_t> data (settings::data_path, settings::data_update_delay);   
+            etl::settings::data<settings::data_t> data (settings::data_path, settings::data_update_delay);
             TEST_EQUAL(data.init(), true, "data.init");
-            settings::data_t v = data.get(); 
-            
-            // Подписки на события
-            data.subscribe(etl::settings::sender_id::system, [&cb_count](etl::settings::sender_id source) {
-                cb_count.system ++;
-            });
-            data.subscribe(etl::settings::sender_id::webui, [&cb_count](etl::settings::sender_id source) {
-                cb_count.webui ++;
-            });
-            data.subscribe(etl::settings::sender_id::view, [&cb_count](etl::settings::sender_id source) {
-                cb_count.view ++;
-            });
+            settings::data_t v = data.get();
 
-            // Изменяем данные в main
+            // Подписки: слот больше не привязан к источнику
+            auto sub_sys  = data.subscribe(&sys_cb,  on_settings_changed);
+            auto sub_web  = data.subscribe(&web_cb,  on_settings_changed);
+            auto sub_view = data.subscribe(&view_cb, on_settings_changed);
+            TEST_EQUAL(sub_sys.valid(), true, "subscribe: system");
+            TEST_EQUAL(sub_web.valid(), true, "subscribe: webui");
+            TEST_EQUAL(sub_view.valid(), true, "subscribe: view");
+            TEST_EQUAL(data.subscribed_count(), 3, "subscribed_count 3");
+
+            // Изменение из main: событие получают все, включая источник
             v.percent = 10;
             data.set(v, etl::settings::sender_id::system);
-            TEST_EQUAL(cb_count.system, 0, "1: cb_count.system 0"); // не изменилось
-            TEST_EQUAL(cb_count.webui, 1, "1: cb_count.webui 1");   // +1
-            TEST_EQUAL(cb_count.view, 1, "1: cb_count.view 1");     // +1
+            TEST_EQUAL(sys_cb.calls, 1, "1: system got event");
+            TEST_EQUAL(web_cb.calls, 1, "1: webui got event");
+            TEST_EQUAL(view_cb.calls, 1, "1: view got event");
+            TEST_EQUAL(web_cb.last, etl::settings::sender_id::system, "1: source == system");
 
-            // Изменяем данные из веб-интерфейса
+            // Изменение из webui
             v.percent = 20;
             data.set(v, etl::settings::sender_id::webui);
-            TEST_EQUAL(cb_count.system, 1, "2: cb_count.system 1"); // +1
-            TEST_EQUAL(cb_count.webui, 1, "2: cb_count.webui 1");   // не изменилось
-            TEST_EQUAL(cb_count.view, 2, "2: cb_count.view 2");     // +1
+            TEST_EQUAL(sys_cb.calls, 2, "2: system got event");
+            TEST_EQUAL(view_cb.calls, 2, "2: view got event");
+            TEST_EQUAL(view_cb.last, etl::settings::sender_id::webui, "2: source == webui");
 
-            // Изменяем данные из view
+            // set() без источника уведомлений не шлёт
+            v.percent = 25;
+            data.set(v);
+            TEST_EQUAL(sys_cb.calls, 2, "set() без источника не уведомляет");
+            TEST_EQUAL(web_cb.calls, 2, "set() без источника не уведомляет (webui)");
+
+            // Отписка по дескриптору
+            TEST_EQUAL(data.unsubscribe(sub_web), true, "unsubscribe: webui");
+            TEST_EQUAL(data.unsubscribe(sub_web), false, "unsubscribe: повторно - false");
+            TEST_EQUAL(sub_web.valid(), true, "дескриптор остаётся, но не активен");
+            TEST_EQUAL(data.is_subscribed(sub_web), false, "is_subscribed: false после отписки");
+            TEST_EQUAL(data.subscribed_count(), 2, "subscribed_count 2");
+
             v.percent = 30;
             data.set(v, etl::settings::sender_id::view);
-            TEST_EQUAL(cb_count.system, 2, "3: cb_count.system 2"); // +1
-            TEST_EQUAL(cb_count.webui, 2, "3: cb_count.webui 2");   // +1
-            TEST_EQUAL(cb_count.view, 2, "3: cb_count.view 2");     // не изменилось
+            TEST_EQUAL(sys_cb.calls, 3, "3: system got event");
+            TEST_EQUAL(view_cb.calls, 3, "3: view got event");
+            TEST_EQUAL(web_cb.calls, 2, "3: webui молчит");
 
-            // Изменяем данные от датчиков с общей рассылкой
-            v.percent = 40;
-            data.set(v, etl::settings::sender_id::broadcast);
-            TEST_EQUAL(cb_count.system, 3, "4: cb_count.system 3"); // +1
-            TEST_EQUAL(cb_count.webui, 3, "4: cb_count.webui 3");   // +1
-            TEST_EQUAL(cb_count.view, 3, "4: cb_count.view 3");     // +1
+            // Переиспользование слота: старый дескриптор не должен отписать нового подписчика
+            callback_ctx_t mqtt_cb;
+            auto sub_mqtt = data.subscribe(&mqtt_cb, on_settings_changed);
+            TEST_EQUAL(sub_mqtt.valid(), true, "subscribe: mqtt");
+            TEST_EQUAL(sub_mqtt.slot, sub_web.slot, "слот переиспользован");
+            TEST_EQUAL(data.unsubscribe(sub_web), false, "старый дескриптор не отписывает нового");
+            TEST_EQUAL(data.unsubscribe(sub_mqtt), true, "unsubscribe: mqtt");
+        }
 
-            // Изменяем данные от датчиков с общей рассылкой
-            // допустим веб-серер закрыли
-            data.unsubscribe(etl::settings::sender_id::webui);
-            v.percent = 50;
-            data.set(v, etl::settings::sender_id::broadcast);
-            TEST_EQUAL(cb_count.system, 4, "5: cb_count.system 4"); // +1
-            TEST_EQUAL(cb_count.webui, 3, "5: cb_count.webui 3");   // не изменилось
-            TEST_EQUAL(cb_count.view, 4, "5: cb_count.view 4");     // +1
-            
+        // Ёмкость подписчиков: сверх MaxSubscribers подписка отклоняется
+        {
+            etl::settings::data<settings::data_t> data (settings::data_path, settings::data_update_delay);
+            TEST_EQUAL(data.init(), true, "capacity: data.init");
+
+            callback_ctx_t cb[5];
+            auto s1 = data.subscribe(&cb[0], on_settings_changed);
+            auto s2 = data.subscribe(&cb[1], on_settings_changed);
+            auto s3 = data.subscribe(&cb[2], on_settings_changed);
+            auto s4 = data.subscribe(&cb[3], on_settings_changed);
+            auto s5 = data.subscribe(&cb[4], on_settings_changed);
+
+            TEST_EQUAL(s1.valid() && s2.valid() && s3.valid() && s4.valid(), true, "capacity: 4 подписчика");
+            TEST_EQUAL(s5.valid(), false, "capacity: пятый отклонён");
+            TEST_EQUAL(data.subscribed_count(), 4, "capacity: subscribed_count 4");
         }
 
         // Проверка работы с данными, которые меняются только в процессе работы
         {
-            callback_count_t cb_count; // Счетчик колбэков для отладки
+            class connection_state : public etl::settings::notify<etl::settings::sender_id, 4>
+            {
+                int _state = 0;
 
-            // Считывание настроек из постоянной памяти
-            class connection_state : public etl::settings::notify {
-                int _state = 0;  // test state data    
-            public: 
+            public:
                 connection_state() = default;
-                virtual ~connection_state() = default;
-                virtual void set(int state, etl::settings::sender_id source) {
-                   _state = state;
-                   notify_changed(source);     
+
+                void set(int state, etl::settings::sender_id source)
+                {
+                    _state = state;
+                    notify_changed(source);
                 }
+
+                uint8_t dropped() const { return nested_dropped(); }
             };
 
-            connection_state connection;    // тестовые данные
-            
-            // Подписки на события
-            connection.subscribe(etl::settings::sender_id::system, [&cb_count](etl::settings::sender_id source) {
-                cb_count.system ++;
-            });
-            connection.subscribe(etl::settings::sender_id::webui, [&cb_count](etl::settings::sender_id source) {
-                cb_count.webui ++;
-            });
-            connection.subscribe(etl::settings::sender_id::view, [&cb_count](etl::settings::sender_id source) {
-                cb_count.view ++;
-            });
+            callback_ctx_t sys_cb, web_cb, view_cb;
 
-            // Изменяем данные в main
-            connection.set(1, etl::settings::sender_id::system);
-            TEST_EQUAL(cb_count.system, 0, "1: cb_count.system 0"); // не изменилось
-            TEST_EQUAL(cb_count.webui, 1, "1: cb_count.webui 1");   // +1
-            TEST_EQUAL(cb_count.view, 1, "1: cb_count.view 1");     // +1
+            {
+                connection_state connection;
+                auto sub_sys  = connection.subscribe(&sys_cb,  on_settings_changed);
+                auto sub_web  = connection.subscribe(&web_cb,  on_settings_changed);
+                auto sub_view = connection.subscribe(&view_cb, on_settings_changed);
+                TEST_EQUAL(sub_sys.valid() && sub_web.valid() && sub_view.valid(), true, "connection: подписки созданы");
 
-            // Изменяем данные из веб-интерфейса
-            connection.set(2, etl::settings::sender_id::webui);
-            TEST_EQUAL(cb_count.system, 1, "2: cb_count.system 1"); // +1
-            TEST_EQUAL(cb_count.webui, 1, "2: cb_count.webui 1");   // не изменилось
-            TEST_EQUAL(cb_count.view, 2, "2: cb_count.view 2");     // +1
+                connection.set(1, etl::settings::sender_id::system);
+                TEST_EQUAL(sys_cb.calls, 1, "1: system got event");
+                TEST_EQUAL(web_cb.calls, 1, "1: webui got event");
+                TEST_EQUAL(view_cb.calls, 1, "1: view got event");
 
-            // Изменяем данные из view
-            connection.set(3, etl::settings::sender_id::view);
-            TEST_EQUAL(cb_count.system, 2, "3: cb_count.system 2"); // +1
-            TEST_EQUAL(cb_count.webui, 2, "3: cb_count.webui 2");   // +1
-            TEST_EQUAL(cb_count.view, 2, "3: cb_count.view 2");     // не изменилось
+                connection.set(2, etl::settings::sender_id::webui);
+                TEST_EQUAL(sys_cb.calls, 2, "2: system got event");
+                TEST_EQUAL(web_cb.calls, 2, "2: webui got event");
+                TEST_EQUAL(view_cb.last, etl::settings::sender_id::webui, "2: source == webui");
+            }
 
-            // Изменяем данные от датчиков с общей рассылкой
-            connection.set(4, etl::settings::sender_id::broadcast);
-            TEST_EQUAL(cb_count.system, 3, "4: cb_count.system 3"); // +1
-            TEST_EQUAL(cb_count.webui, 3, "4: cb_count.webui 3");   // +1
-            TEST_EQUAL(cb_count.view, 3, "4: cb_count.view 3");     // +1
+            // Отписка из своего же callback: без UB, подписка снимается после рассылки
+            {
+                connection_state connection;
+                struct self_ctx_t {
+                    connection_state* owner = nullptr;
+                    etl::settings::subscription sub;
+                } self_ctx;
+                self_ctx.owner = &connection;
 
-            // Изменяем данные от датчиков с общей рассылкой
-            // допустим веб-серер закрыли
-            connection.unsubscribe(etl::settings::sender_id::webui);
-            connection.set(5, etl::settings::sender_id::broadcast);
-            TEST_EQUAL(cb_count.system, 4, "5: cb_count.system 4"); // +1
-            TEST_EQUAL(cb_count.webui, 3, "5: cb_count.webui 3");   // не изменилось
-            TEST_EQUAL(cb_count.view, 4, "5: cb_count.view 4");     // +1
-            
+                auto on_self_unsubscribe = [](void* ctx, etl::settings::sender_id) {
+                    auto* s = static_cast<self_ctx_t*>(ctx);
+                    s->owner->unsubscribe(s->sub);
+                };
+
+                callback_ctx_t other_cb;
+                auto sub_other = connection.subscribe(&other_cb, on_settings_changed);
+                TEST_EQUAL(sub_other.valid(), true, "self: соседняя подписка создана");
+                self_ctx.sub = connection.subscribe(&self_ctx, on_self_unsubscribe);
+                TEST_EQUAL(self_ctx.sub.valid(), true, "self: подписка создана");
+                TEST_EQUAL(connection.subscribed_count(), 2, "self: два подписчика");
+
+                connection.set(3, etl::settings::sender_id::system);
+                TEST_EQUAL(other_cb.calls, 1, "self: сосед получил событие");
+                TEST_EQUAL(connection.subscribed_count(), 1, "self: отписался из callback");
+
+                connection.set(4, etl::settings::sender_id::system);
+                TEST_EQUAL(other_cb.calls, 2, "self: подписка больше не активна");
+            }
+
+            // Вложенная рассылка (set() из callback) не размножается
+            {
+                connection_state connection;
+                struct nested_ctx_t {
+                    connection_state* owner = nullptr;
+                    int calls = 0;
+                } nested_ctx;
+                nested_ctx.owner = &connection;
+
+                auto on_nested_set = [](void* ctx, etl::settings::sender_id source) {
+                    auto* s = static_cast<nested_ctx_t*>(ctx);
+                    s->calls++;
+                    s->owner->set(99, source);   // попытка рекурсивной рассылки
+                };
+
+                auto sub_nested = connection.subscribe(&nested_ctx, on_nested_set);
+                TEST_EQUAL(sub_nested.valid(), true, "nested: подписка создана");
+
+                connection.set(5, etl::settings::sender_id::system);
+                TEST_EQUAL(nested_ctx.calls, 1, "nested: callback вызван один раз");
+                TEST_EQUAL((connection.dropped() > 0), true, "nested: вложенная рассылка отброшена");
+            }
         }
-
         return "";  // no errors
     }
 
