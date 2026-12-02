@@ -1,484 +1,228 @@
-/**
- * @file etl_mqtt.cpp
- * @brief Реализация менеджера MQTT подключений
- *
- * Платформа: ESP8266 (NodeMCU v3, D1 Mini Lite), ESP32 (C3, WROOM-32U)
- */
-
-#if defined(ESP8266) || defined(ESP32)
-
 #include "etl_mqtt.h"
+
+#if defined(ETL_ESP8266) || defined(ETL_ESP32)
 
 namespace etl
 {
     namespace mqtt
     {
-        // ============================================================================
-        // Конструктор/деструктор
-        // ============================================================================
+        manager* manager::s_instance = nullptr;
 
         manager::manager(const config_t& config)
-            : m_config(config),
-              m_mqtt_client(nullptr)
+            : m_config(config)
         {
-            Serial.println(F("[etl::mqtt::manager] Constructor"));
+            s_instance = this;
         }
 
         manager::~manager()
         {
-            stop();
-            Serial.println(F("[etl::mqtt::manager] Destructor"));
+            if (s_instance == this) {
+                s_instance = nullptr;
+            }
+            m_client.disconnect();
         }
 
-        // ============================================================================
-        // begin() / stop()
-        // ============================================================================
+        void manager::set_will(const char* topic, const char* payload, uint8_t qos, bool retained)
+        {
+            if (!topic || !payload) return;
+
+            strncpy(m_will_topic, topic, sizeof(m_will_topic) - 1);
+            strncpy(m_will_payload, payload, sizeof(m_will_payload) - 1);
+            m_will_qos = qos;
+            m_will_retained = retained;
+        }
+
+        void manager::set_message_callback(void* ctx, message_callback_t cb)
+        {
+            m_cb_ctx = ctx;
+            m_cb = cb;
+        }
 
         bool manager::begin()
         {
-            Serial.println(F("[etl::mqtt::manager] begin()"));
-
-            if (!m_config.enabled)
-            {
-                Serial.println(F("[etl::mqtt::manager] MQTT is disabled"));
-                m_status = status_t::disconnected;
+            if (!m_config.enabled || m_config.broker_host[0] == '\0') {
+                Serial.println(F("[etl::mqtt] not configured, staying disabled"));
+                set_status(status_t::disconnected);
                 return false;
             }
 
-            if (strlen(m_config.broker_host) == 0)
-            {
-                Serial.println(F("[etl::mqtt::manager] No broker host configured"));
-                m_status = status_t::error;
+            m_client.setServer(m_config.broker_host, m_config.broker_port);
+            m_client.setClientId(m_config.client_id);
+            m_client.setKeepAlive(15);
+            m_client.setCleanSession(true);
+
+            if (m_config.username[0] != '\0') {
+                m_client.setCredentials(m_config.username, m_config.password);
+            }
+
+            if (m_will_topic[0] != '\0') {
+                m_client.setWill(m_will_topic, m_will_qos, m_will_retained, m_will_payload);
+            }
+
+            m_client.onConnect(&manager::on_connect_static);
+            m_client.onDisconnect(&manager::on_disconnect_static);
+            m_client.onMessage(&manager::on_message_static);
+
+            m_configured = true;
+            m_reconnect_pending = false;
+            m_reconnect_delay = 0;
+
+            set_status(status_t::connecting);
+            Serial.printf("[etl::mqtt] connecting to %s:%u\n",
+                          m_config.broker_host, (unsigned)m_config.broker_port);
+
+            if (!m_client.connect()) {
+                Serial.println(F("[etl::mqtt] connect() failed, will retry"));
+                set_status(status_t::error);
+                schedule_reconnect();
                 return false;
             }
 
-            // Убедимся, что WiFi клиент в чистом состоянии
-            // (важно после stop() и переключения серверов webui)
-            m_wifi_client.stop();
-            m_wifi_client = WiFiClient();
-
-            // Создание MQTT клиента с обновлённым WiFi клиентом
-            m_mqtt_client = etl::make_shared<PubSubClient>(m_wifi_client);
-            if (!m_mqtt_client)
-            {
-                Serial.println(F("[etl::mqtt::manager] Failed to create MQTT client"));
-                m_status = status_t::error;
-                return false;
-            }
-
-            // Настройка клиента
-            m_mqtt_client->setServer(m_config.broker_host, m_config.broker_port);
-            m_mqtt_client->setCallback([this](char* topic, byte* payload, unsigned int length) {
-                this->on_mqtt_message(topic, payload, length);
-            });
-
-            Serial.printf("[etl::mqtt::manager] MQTT client configured: %s:%d\n",
-                          m_config.broker_host, m_config.broker_port);
-
-            m_status = status_t::disconnected;
             return true;
         }
 
         void manager::stop()
         {
-            Serial.println(F("[etl::mqtt::manager] stop()"));
+            m_reconnect_pending = false;
 
-            // Отключение от брокера
-            if (m_mqtt_client && m_mqtt_client->connected())
-            {
-                m_mqtt_client->disconnect();
+            if (m_client.connected()) {
+                // Штатное отключение брокер не считает «пропажей», поэтому offline
+                // публикуем сами — иначе в статусе останется висеть online
+                if (m_will_topic[0] != '\0') {
+                    m_client.publish(m_will_topic, m_will_qos, true, "offline");
+                }
+                m_client.disconnect();
             }
 
-            // Уничтожение MQTT клиента (он использует m_wifi_client, который теперь "сломан")
-            m_mqtt_client = nullptr;
-
-            // Сброс WiFi клиента - при следующем begin() будет создан новый
-            // Это важно при переключении серверов webui, когда WiFi останавливается
-            m_wifi_client.stop();
-            m_wifi_client = WiFiClient();
-
-            // Отписка от WiFi менеджера
-            if (m_wifi_manager && m_wifi_subscription.valid())
-            {
-                m_wifi_manager->unsubscribe(m_wifi_subscription);
-                m_wifi_subscription = {};
-            }
-
-            // Очистка подписок
-            m_subscription_count = 0;
-
-            // Очистка WiFi менеджера
-            m_wifi_manager = nullptr;
-
-            m_status = status_t::disconnected;
-            m_wifi_connected = false;
+            set_status(status_t::disconnected);
         }
-
-        // ============================================================================
-        // tick()
-        // ============================================================================
 
         void manager::tick()
         {
-            uint32_t now = millis();
+#if defined(ETL_ESP8266)
+            m_client.loop();
+#endif
 
-            // Проверка необходимости переподключения
-            if (m_status == status_t::disconnected || m_status == status_t::error)
-            {
-                if (can_connect() && (now - m_last_reconnect_time >= RECONNECT_DELAY_MS))
-                {
-                    attempt_connect();
-                }
-                return;
-            }
+            if (!m_reconnect_pending) return;
+            if (millis() - m_last_attempt < m_reconnect_delay) return;
 
-            // Обработка MQTT цикла (не чаще чем каждые MQTT_LOOP_INTERVAL мс)
-            if (m_mqtt_client && m_mqtt_client->connected())
-            {
-                if (now - m_last_loop_time >= MQTT_LOOP_INTERVAL)
-                {
-                    m_mqtt_client->loop();
-                    m_last_loop_time = now;
-                }
-            }
-            else if (m_status == status_t::connected)
-            {
-                // Соединение потеряно
-                Serial.println(F("[etl::mqtt::manager] MQTT connection lost"));
-                m_status = status_t::disconnected;
-                notify_changed(m_status);
+            m_reconnect_pending = false;
+            Serial.println(F("[etl::mqtt] reconnecting..."));
+
+            set_status(status_t::connecting);
+            if (!m_client.connect()) {
+                set_status(status_t::error);
+                schedule_reconnect();
             }
         }
 
-        // ============================================================================
-        // connect() / disconnect()
-        // ============================================================================
-
-        bool manager::connect()
+        bool manager::subscribe(const char* topic, uint8_t qos)
         {
-            Serial.println(F("[etl::mqtt::manager] connect()"));
+            if (!m_client.connected() || !topic) return false;
 
-            if (!can_connect())
-            {
-                Serial.println(F("[etl::mqtt::manager] WiFi not available, cannot connect"));
-                m_status = status_t::error;
-                return false;
-            }
-
-            return attempt_connect();
+            const uint16_t id = m_client.subscribe(topic, qos);
+            Serial.printf("[etl::mqtt] subscribe %s (qos %u) packetId %u\n",
+                          topic, (unsigned)qos, (unsigned)id);
+            return id != 0;
         }
 
-        void manager::disconnect()
+        bool manager::unsubscribe(const char* topic)
         {
-            Serial.println(F("[etl::mqtt::manager] disconnect()"));
-
-            if (m_mqtt_client && m_mqtt_client->connected())
-            {
-                m_mqtt_client->disconnect();
-            }
-
-            m_status = status_t::disconnected;
-            notify_changed(m_status);
-        }
-
-        // ============================================================================
-        // publish() / subscribe() / unsubscribe()
-        // ============================================================================
-
-        bool manager::publish(const String& topic, const String& payload, bool retain /*= false*/)
-        {
-            if (!m_mqtt_client || !m_mqtt_client->connected())
-            {
-                Serial.println(F("[etl::mqtt::manager] publish() - not connected"));
-                return false;
-            }
-
-            bool result = m_mqtt_client->publish(topic.c_str(), payload.c_str(), retain);
-            if (!result)
-            {
-                Serial.printf("[etl::mqtt::manager] publish() failed: %s\n", topic.c_str());
-            }
-            return result;
-        }
-
-        bool manager::subscribe(const String& topic, uint8_t qos /*= 0*/)
-        {
-            Serial.printf("[etl::mqtt::manager] subscribe() topic: %s\n", topic.c_str());
-
-            // Сохраняем подписку
-            if (m_subscription_count >= 20)
-            {
-                Serial.println(F("[etl::mqtt::manager] subscribe() - max subscriptions reached"));
-                return false;
-            }
-
-            // Проверяем дубликаты
-            for (size_t i = 0; i < m_subscription_count; ++i)
-            {
-                if (String(m_subscriptions[i].topic) == topic)
-                {
-                    // Обновляем QoS
-                    m_subscriptions[i].qos = qos;
-                    Serial.println(F("[etl::mqtt::manager] subscribe() - subscription updated"));
-
-                    // Если подключены - переподписываемся
-                    if (m_mqtt_client && m_mqtt_client->connected())
-                    {
-                        return m_mqtt_client->subscribe(topic.c_str(), qos);
-                    }
-                    return true;
-                }
-            }
-
-            // Добавляем новую подписку
-            strncpy(m_subscriptions[m_subscription_count].topic, topic.c_str(), 127);
-            m_subscriptions[m_subscription_count].topic[127] = '\0';
-            m_subscriptions[m_subscription_count].qos = qos;
-            m_subscription_count++;
-
-            // Если подключены - подписываемся сразу
-            if (m_mqtt_client && m_mqtt_client->connected())
-            {
-                return m_mqtt_client->subscribe(topic.c_str(), qos);
-            }
-
+            if (!m_client.connected() || !topic) return false;
+            m_client.unsubscribe(topic);
             return true;
         }
 
-        bool manager::unsubscribe(const String& topic)
+        bool manager::publish(const char* topic, const char* payload, bool retained, uint8_t qos)
         {
-            Serial.printf("[etl::mqtt::manager] unsubscribe() topic: %s\n", topic.c_str());
+            if (!m_client.connected() || !topic || !payload) return false;
 
-            // Отписка от брокера
-            if (m_mqtt_client && m_mqtt_client->connected())
-            {
-                m_mqtt_client->unsubscribe(topic.c_str());
-            }
-
-            // Удаление из списка
-            for (size_t i = 0; i < m_subscription_count; ++i)
-            {
-                if (String(m_subscriptions[i].topic) == topic)
-                {
-                    // Сдвигаем оставшиеся
-                    for (size_t j = i; j < m_subscription_count - 1; ++j)
-                    {
-                        m_subscriptions[j] = m_subscriptions[j + 1];
-                    }
-                    m_subscription_count--;
-                    return true;
-                }
-            }
-
-            return false;
+            const uint16_t id = m_client.publish(topic, qos, retained, payload);
+            return id != 0 || qos == 0;
         }
-
-        // ============================================================================
-        // Геттеры
-        // ============================================================================
 
         bool manager::is_connected() const
         {
-            return m_mqtt_client && m_mqtt_client->connected();
+            return m_status == status_t::connected;
         }
 
-        status_t manager::get_status() const
+        void manager::set_status(status_t status)
         {
-            return m_status;
+            if (m_status == status) return;
+
+            m_status = status;
+            notify_changed(m_status);
         }
 
-        const config_t& manager::get_config() const
+        void manager::schedule_reconnect()
         {
-            return m_config;
-        }
+            if (!m_configured) return;
 
-        void manager::update_config(const config_t& config)
-        {
-            m_config = config;
-        }
+            m_reconnect_pending = true;
+            m_last_attempt = millis();
 
-        // ============================================================================
-        // Callback'и
-        // ============================================================================
-
-        void manager::set_message_callback(message_callback_t cb)
-        {
-            m_message_callback = std::move(cb);
-        }
-
-
-        void manager::set_wifi_manager(etl::shared_ptr<etl::wifi::manager> wifi_mgr)
-        {
-            // Отписка от предыдущего менеджера
-            if (m_wifi_manager && m_wifi_subscription.valid())
-            {
-                m_wifi_manager->unsubscribe(m_wifi_subscription);
-                m_wifi_subscription = {};
-            }
-
-            m_wifi_manager = wifi_mgr;
-
-            // Подписка на уведомления от нового менеджера
-            if (m_wifi_manager)
-            {
-                m_wifi_subscription = m_wifi_manager->subscribe_member<manager, &manager::on_wifi_status_changed>(this);
-                if (m_wifi_subscription.valid())
-                {
-                    Serial.println(F("[etl::mqtt::manager] Subscribed to WiFi manager status"));
-
-                    // Обновляем текущий статус WiFi
-                    auto wifi_status = m_wifi_manager->get_status();
-                    m_wifi_connected = (wifi_status == etl::wifi::status_t::connected_sta ||
-                                        wifi_status == etl::wifi::status_t::ap_sta_mode);
+            if (m_reconnect_delay == 0) {
+                m_reconnect_delay = RECONNECT_MIN_MS;
+            } else {
+                m_reconnect_delay *= 2;
+                if (m_reconnect_delay > RECONNECT_MAX_MS) {
+                    m_reconnect_delay = RECONNECT_MAX_MS;
                 }
             }
         }
 
-        // ============================================================================
-        // Protected методы
-        // ============================================================================
-
-        bool manager::attempt_connect()
+        void manager::on_connect_static(bool session_present)
         {
-            if (!can_connect())
-            {
-                Serial.println(F("[etl::mqtt::manager] attempt_connect() - WiFi not available"));
-                return false;
-            }
-
-            if (!m_mqtt_client)
-            {
-                Serial.println(F("[etl::mqtt::manager] attempt_connect() - MQTT client not initialized"));
-                return false;
-            }
-
-            m_status = status_t::connecting;
-            m_last_reconnect_time = millis();
-            notify_changed(m_status);
-
-            Serial.printf("[etl::mqtt::manager] Connecting to MQTT: %s:%d as %s\n",
-                          m_config.broker_host, m_config.broker_port, m_config.client_id);
-
-            // LWT топик
-            String lwt_topic = String(m_config.client_id) + "/status";
-            String client_id_str(m_config.client_id);
-
-            bool result;
-            if (strlen(m_config.username) > 0 && strlen(m_config.password) > 0)
-            {
-                result = m_mqtt_client->connect(
-                    client_id_str.c_str(),
-                    m_config.username,
-                    m_config.password,
-                    lwt_topic.c_str(),
-                    0, true, "offline"
-                );
-            }
-            else
-            {
-                result = m_mqtt_client->connect(
-                    client_id_str.c_str(),
-                    lwt_topic.c_str(),
-                    0, true, "offline"
-                );
-            }
-
-            if (result)
-            {
-                m_status = status_t::connected;
-
-                // Публикация online статуса
-                m_mqtt_client->publish(lwt_topic.c_str(), "online", true);
-
-                // Переподписка на все топики
-                resubscribe_all();
-
-                Serial.println(F("[etl::mqtt::manager] Connected to MQTT broker"));
-                notify_changed(m_status);
-                return true;
-            }
-
-            int state = m_mqtt_client->state();
-            Serial.printf("[etl::mqtt::manager] MQTT connection failed, state: %d\n", state);
-            m_status = status_t::error;
-            notify_changed(m_status);
-            return false;
+            if (s_instance) s_instance->on_connect(session_present);
         }
 
-        void manager::resubscribe_all()
+        void manager::on_disconnect_static(espMqttClientTypes::DisconnectReason reason)
         {
-            if (!m_mqtt_client || !m_mqtt_client->connected())
-            {
-                return;
-            }
+            if (s_instance) s_instance->on_disconnect(reason);
+        }
 
-            Serial.printf("[etl::mqtt::manager] Resubscribing to %d topics\n", m_subscription_count);
+        void manager::on_message_static(const espMqttClientTypes::MessageProperties& properties,
+                                        const char* topic, const uint8_t* payload,
+                                        size_t len, size_t index, size_t total)
+        {
+            (void)properties;
+            (void)index;
+            (void)total;
+            if (s_instance) s_instance->on_message(properties, topic, payload, len);
+        }
 
-            for (size_t i = 0; i < m_subscription_count; ++i)
-            {
-                bool result = m_mqtt_client->subscribe(m_subscriptions[i].topic, m_subscriptions[i].qos);
-                Serial.printf("[etl::mqtt::manager]   Subscribe to %s: %s\n",
-                              m_subscriptions[i].topic, result ? "OK" : "FAILED");
+        void manager::on_connect(bool session_present)
+        {
+            Serial.printf("[etl::mqtt] connected, session present: %d\n", session_present);
+
+            m_reconnect_pending = false;
+            m_reconnect_delay = 0;
+            set_status(status_t::connected);
+
+            // Парный к will: пока устройство на связи, брокер держит online
+            if (m_will_topic[0] != '\0') {
+                m_client.publish(m_will_topic, m_will_qos, true, "online");
             }
         }
 
-        void manager::on_mqtt_message(char* topic, byte* payload, unsigned int length)
+        void manager::on_disconnect(espMqttClientTypes::DisconnectReason reason)
         {
-            String topic_str(topic);
-            String payload_str;
-            payload_str.reserve(length);
-            for (unsigned int i = 0; i < length; ++i)
-            {
-                payload_str += (char)payload[i];
-            }
+            Serial.printf("[etl::mqtt] disconnected, reason: %u\n", static_cast<uint8_t>(reason));
 
-            Serial.printf("[etl::mqtt::manager] Message received: %s = %s\n",
-                          topic_str.c_str(), payload_str.c_str());
-
-            if (m_message_callback)
-            {
-                m_message_callback(topic_str, payload_str, length);
-            }
+            set_status(status_t::disconnected);
+            schedule_reconnect();
         }
 
-
-        void manager::on_wifi_status_changed(etl::wifi::status_t wifi_status)
+        void manager::on_message(const espMqttClientTypes::MessageProperties& properties,
+                                 const char* topic, const uint8_t* payload, size_t len)
         {
-            bool was_connected = m_wifi_connected;
-            m_wifi_connected = (wifi_status == etl::wifi::status_t::connected_sta ||
-                                wifi_status == etl::wifi::status_t::ap_sta_mode);
+            if (!m_cb) return;
+            m_cb(m_cb_ctx, topic, payload, len);
 
-            Serial.printf("[etl::mqtt::manager] WiFi status changed: %d, connected: %s\n",
-                          static_cast<int>(wifi_status), m_wifi_connected ? "YES" : "NO");
-
-            // Если WiFi отключился - отключаем MQTT
-            if (!m_wifi_connected && was_connected)
-            {
-                Serial.println(F("[etl::mqtt::manager] WiFi lost, disconnecting MQTT"));
-                if (m_mqtt_client && m_mqtt_client->connected())
-                {
-                    m_mqtt_client->disconnect();
-                }
-                m_status = status_t::disconnected;
-                notify_changed(m_status);
-            }
-
-            // Если WiFi подключился - пытаемся подключить MQTT
-            if (m_wifi_connected && !was_connected && m_config.enabled)
-            {
-                Serial.println(F("[etl::mqtt::manager] WiFi connected, attempting MQTT connection"));
-                m_last_reconnect_time = 0; // Сразу пробуем подключиться
-            }
-        }
-
-        bool manager::can_connect() const
-        {
-            return m_wifi_connected && m_config.enabled;
+            (void)properties;
         }
 
     } // namespace mqtt
 } // namespace etl
 
-#else
-    #pragma message("etl_mqtt: no implementation for this platform")
 #endif

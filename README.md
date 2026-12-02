@@ -42,6 +42,17 @@ Note to Alex Gyver:
 
 ## Version Hystory | История версий
 
+### v2.1.0 mqtt: переход на espMqttClient, без TLS (2026-12-03)
+
+- `etl_mqtt` переписан с PubSubClient на `bertmelis/espMqttClient`: MQTT 3.1.1, обычный TCP без TLS
+- публичный API менеджера сохранён (`begin`/`stop`/`tick`/`subscribe`/`publish`), но callback сообщений
+  теперь POD-функция `void (*)(void* ctx, const char* topic, const uint8_t* payload, size_t len)` —
+  без `std::function` и без аллокаций
+- LWT: `set_will(topic, payload, qos, retain)`; при подключении публикуется `online`, при штатном
+  отключении — `offline`, при пропаже связи will публикует брокер
+- переподключение с экспоненциальной паузой от 2 до 60 секунд
+- на ESP8266 `tick()` обслуживает обмен, на ESP32 — только переподключение (обмен в задаче библиотеки)
+- `platformio.ini`: `knolleary/PubSubClient@^2.8` → `bertmelis/espMqttClient@^1.7.3`
 ### v2.0.0 рефакторинг etl::settings::notify (2026-12-02)
 
 - `notify` переписан на шаблон `notify<TEvent, MaxSubscribers>`: без `std::function` и без выделения памяти на подписку

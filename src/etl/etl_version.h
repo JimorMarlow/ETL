@@ -6,7 +6,7 @@
 // and config files: library.json, library.properties, package.json will be patched...
 
 #define ETL_VERSION_MAJOR 2
-#define ETL_VERSION_MINOR 0
+#define ETL_VERSION_MINOR 1
 #define ETL_VERSION_PATCH 0
 
 // Хелпер для stringify
