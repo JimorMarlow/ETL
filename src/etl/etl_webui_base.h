@@ -1,4 +1,7 @@
 #pragma once
+
+#include "etl_defines.h"   // ETL_ESP32 / ETL_ESP8266
+
 /**
  * @file etl_webui_base.h
  * @brief Базовый класс для веб-серверов WebUI
@@ -12,11 +15,11 @@
  */
 
 // Для включения нужной wi-fi библиотеки
-#if defined(ESP8266)
+#if defined(ETL_ESP8266)
   #include <ESP8266WiFi.h>
   #include <ESP8266WebServer.h>
   #include <ESP8266mDNS.h>
-#elif defined(ESP32)
+#elif defined(ETL_ESP32)
   #include <WiFi.h>
   #include <WebServer.h>
   #include <ESPmDNS.h>
@@ -31,13 +34,13 @@
 #include "etl_wifi.h"
 
 // Алиас типа сервера для совместимости ESP8266 и ESP32
-#if defined(ESP8266)
+#if defined(ETL_ESP8266)
   using etl_web_server_t = ESP8266WebServer;
-#elif defined(ESP32)
+#elif defined(ETL_ESP32)
   using etl_web_server_t = WebServer;
 #endif
 
-#if defined(ESP8266) || defined(ESP32)
+#if defined(ETL_ESP8266) || defined(ETL_ESP32)
 
 namespace etl
 {

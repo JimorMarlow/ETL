@@ -1,4 +1,7 @@
 #pragma once
+
+#include "etl_defines.h"   // ETL_ESP32 / ETL_ESP8266
+
 /**
  * @file etl_wifi.h
  * @brief Менеджер WiFi подключений для ESP8266/ESP32
@@ -16,10 +19,10 @@
  */
 
 // Подключение WiFi библиотек
-#if defined(ESP8266)
+#if defined(ETL_ESP8266)
   #include <ESP8266WiFi.h>
   #include <ESP8266mDNS.h>
-#elif defined(ESP32)
+#elif defined(ETL_ESP32)
   #include <WiFi.h>
   #include <ESPmDNS.h>
 #else
@@ -34,7 +37,7 @@
 #include "etl_webui_settings.h"
 #include "etl/etl_memory.h"
 
-#if defined(ESP8266) || defined(ESP32)
+#if defined(ETL_ESP8266) || defined(ETL_ESP32)
 
 namespace etl
 {

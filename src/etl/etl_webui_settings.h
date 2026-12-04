@@ -1,4 +1,7 @@
 #pragma once
+
+#include "etl_defines.h"   // ETL_ESP32 / ETL_ESP8266
+
 /**
  * @file etl_webui_settings.h
  * @brief Конфигурационные структуры для WebUI серверов
@@ -15,7 +18,7 @@
 #include <etl/etl_memory.h>
 #include <etl/etl_optional.h>
 
-#if defined(ESP8266) || defined(ESP32)
+#if defined(ETL_ESP8266) || defined(ETL_ESP32)
 
 // Размеры буферов для строк в server_config_t
 #define WIFI_CONFIG_HOSTNAME_SIZE     32

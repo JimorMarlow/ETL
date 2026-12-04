@@ -1,4 +1,7 @@
 #pragma once
+
+#include "etl_defines.h"   // ETL_ESP32 / ETL_ESP8266
+
 // Настройки проекта с сохранение в EEPROM или операционную систему
 
 #include <Arduino.h>

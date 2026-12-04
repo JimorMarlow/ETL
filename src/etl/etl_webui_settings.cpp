@@ -5,7 +5,9 @@
  * Платформа: ESP8266 (NodeMCU v3), ESP32
  */
 
-#if defined(ESP8266) || defined(ESP32)
+#include "etl_defines.h"   // ETL_ESP32 / ETL_ESP8266
+
+#if defined(ETL_ESP8266) || defined(ETL_ESP32)
 
 #include "etl_webui_settings.h"
 #include "etl/etl_littlefs.h"

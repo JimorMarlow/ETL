@@ -82,10 +82,11 @@ Even a one-line answer, an error report or a question starts with it.
 ```
 
 - Since v1.1.3 the ESP32 platform is `espressif32 @ ^8.0.0` — Arduino core 3.x (currently
-  `framework-arduinoespressif32` 3.3.12). **`ESP32` is no longer defined there**, so the old
-  `#ifdef ESP32` yields an empty build: the code inside is simply not compiled, leaving a
-  `#pragma message` stub or a body-less function, and the failure only shows up on the device.
-  That is exactly how `etl_led` broke when moving to 8.x.
+  `framework-arduinoespressif32` 3.3.12). Do not rely on `ESP32` here: it survives only as a
+  compatibility define `-DESP32=ESP32` from the framework's `platform.txt` (v2.1.2 moved the last
+  files off it). While that define exists, `#ifdef ESP32` compiles; the moment the platform drops it,
+  the code inside is silently not compiled — leaving a `#pragma message` stub or a body-less
+  function, with the failure showing up only on the device. That is how `etl_led` broke on 8.x.
 - `ESP8266` is still defined, but use `ETL_ESP8266` anyway — so both branches look the same and
   do not depend on how a particular core defines its macros.
 - Start a new platform-specific file with `#include "etl_defines.h"` (it is idempotent), not with

@@ -1,109 +1,114 @@
 #include "etl_littlefs.h"
 
+#if defined(ETL_ESP32)
+    #include <esp_log.h>
+#endif
+
 namespace etl 
 {
     bool little_fs::_initialized = false;   // ститическая переменная состояния инициализации LittleFS
+
+    namespace
+    {
+        // Монтирование без форматирования.
+        // ESP8266 аргументов не принимает, у ESP32 первый параметр — formatOnFail (не нужен: форматируем сами,
+        // потому что ядро запускает format() только при ESP_FAIL, а на повреждённой ФС приходит LFS_ERR_CORRUPT).
+        bool mount()
+        {
+#if defined(ETL_ESP32)
+            // На пустой (заводской) или повреждённой ФС IDF печатает ошибки монтирования.
+            // Это штатная ситуация, итог сообщаем сами, поэтому лог esp_littlefs на время попытки гасим.
+            esp_log_level_set("esp_littlefs", ESP_LOG_NONE);
+            const bool result = LittleFS.begin(false);
+            esp_log_level_set("esp_littlefs", ESP_LOG_ERROR);
+            return result;
+#elif defined(ETL_ESP8266)
+            return LittleFS.begin();
+#else
+            #pragma message("ERROR: little_fs::mount platform not supported")
+            return false;
+#endif
+        }
+    }// namespace
 
     bool little_fs::begin(begin_mode_t flag /*= begin_mode_t::kSilentMode*/)
     {
         if(is_ready()) return true;
 
-        if(flag == begin_mode_t::kShowInfo) Serial.println("Initializing LittleFS...");
-        // Пробуем несколько способов
-        // Способ 1: Без форматирования
-#ifdef ESP32
-        if (LittleFS.begin(false)) 
-#elif ESP8266
-        if (LittleFS.begin()) 
-#endif//ESP32-ESP8266 
+        const bool show_info = (flag == begin_mode_t::kShowInfo);
+        bool created = false;
+
+        if(show_info) Serial.print("LittleFS: mounting... ");
+
+        if(!mount())
         {
-            if(flag == begin_mode_t::kShowInfo) Serial.println("✓ LittleFS mounted successfully");
-            _initialized = true;
-        } 
-        else 
-        {
-            if(flag == begin_mode_t::kShowInfo) Serial.println("✗ LittleFS mount failed, trying with formatting...");
-            
-            // Способ 2: С форматированием
-#ifdef ESP32
-            if (LittleFS.begin(true)) 
-#elif ESP8266
-            if (LittleFS.begin()) 
-#endif//ESP32-ESP8266 
+            // ФС ещё не создана (новое устройство) или повреждена (после стирания flash):
+            // форматируем и монтируем заново
+            if(show_info) Serial.print("no filesystem, formatting... ");
+
+            if(!LittleFS.format() || !mount())
             {
-                if(flag == begin_mode_t::kShowInfo) Serial.println("✓ LittleFS mounted after formatting");
-                _initialized = true;
-            } 
-            else 
-            {
-                if(flag == begin_mode_t::kShowInfo) Serial.println("✗ All LittleFS mount attempts failed!");
-                
-                // Способ 3: Форматируем вручную
-                if(flag == begin_mode_t::kShowInfo) Serial.println("Attempting manual format...");
-                if (LittleFS.format()) 
-                {
-                    if(flag == begin_mode_t::kShowInfo) Serial.println("✓ Manual format successful");
-#ifdef ESP32
-                    if (LittleFS.begin(false)) 
-#elif ESP8266
-                    if (LittleFS.begin()) 
-#endif//ESP32-ESP8266 
-                    {
-                        if(flag == begin_mode_t::kShowInfo) Serial.println("✓ LittleFS mounted after manual format");
-                        _initialized = true;
-                    }
-                }
+                if(show_info) Serial.println("FAILED");
+                return false;
             }
+
+            created = true;
         }
 
-        if(is_ready() && flag == begin_mode_t::kShowInfo)
+        _initialized = true;
+
+        if(show_info)
         {
+            Serial.println(created ? "OK (created)" : "OK");
             show_partition_info();  // отладочная информация
         }
 
-        return is_ready();
+        return true;
     }
 
     void little_fs::show_partition_info()
     {
+        if(!is_ready())
+        {
+            Serial.println("LittleFS: not mounted, no partition info");
+            return;
+        }
+
         // Выводим информацию о системе
         Serial.println("========================================");
         Serial.println("LittleFS info");
-#ifdef ESP32
+#if defined(ETL_ESP32)
         Serial.printf("\tChip: %s\n", ESP.getChipModel());
         Serial.printf("\tCores: %d\n", ESP.getChipCores());
         Serial.printf("\tFlash size: %u bytes\n", static_cast<unsigned>(ESP.getFlashChipSize()));
         Serial.printf("\tFree heap: %u bytes\n", static_cast<unsigned>(ESP.getFreeHeap()));
 
-        if(little_fs::begin(begin_mode_t::kShowInfo))
-        {
-            Serial.println("\nPartition information:");
+        Serial.println("\nPartition information:");
 
-            esp_partition_iterator_t it = esp_partition_find(ESP_PARTITION_TYPE_ANY,
-                                                            ESP_PARTITION_SUBTYPE_ANY,
-                                                            NULL);
-            while (it != NULL) {
-                const esp_partition_t* p = esp_partition_get(it);
-                Serial.printf("  %-12s: 0x%06X - 0x%06X (size: 0x%06X = %u bytes)\n",
-                            p->label, static_cast<unsigned>(p->address),
-                            static_cast<unsigned>(p->address + p->size),
-                            static_cast<unsigned>(p->size), static_cast<unsigned>(p->size));
-                it = esp_partition_next(it);
-            }
-            esp_partition_iterator_release(it);
-
-            // Получаем информацию о файловой системе
-            size_t total = LittleFS.totalBytes();
-            size_t used = LittleFS.usedBytes();
-
-            Serial.println("\nLittleFS Info:");
-            Serial.printf("\tTotal space: %u bytes\n", total);
-            Serial.printf("\tUsed space:  %u bytes\n", used);
-            Serial.printf("\tFree space:  %u bytes\n", total - used);
+        esp_partition_iterator_t it = esp_partition_find(ESP_PARTITION_TYPE_ANY,
+                                                        ESP_PARTITION_SUBTYPE_ANY,
+                                                        NULL);
+        while (it != NULL) {
+            const esp_partition_t* p = esp_partition_get(it);
+            Serial.printf("  %-12s: 0x%06X - 0x%06X (size: 0x%06X = %u bytes)\n",
+                        p->label, static_cast<unsigned>(p->address),
+                        static_cast<unsigned>(p->address + p->size),
+                        static_cast<unsigned>(p->size), static_cast<unsigned>(p->size));
+            it = esp_partition_next(it);
         }
-#elif ESP8266
+        esp_partition_iterator_release(it);
+
+        // Получаем информацию о файловой системе
+        size_t total = LittleFS.totalBytes();
+        size_t used = LittleFS.usedBytes();
+
+        Serial.println("\nLittleFS Info:");
+        Serial.printf("\tTotal space: %u bytes\n", total);
+        Serial.printf("\tUsed space:  %u bytes\n", used);
+        Serial.printf("\tFree space:  %u bytes\n", total - used);
+#elif defined(ETL_ESP8266)
             Serial.println("TODO...");
-#endif//ESP32-ESP8266
+#endif//ETL_ESP32-ETL_ESP8266
     }
 
     bool little_fs::is_dir_exist(const String& path)

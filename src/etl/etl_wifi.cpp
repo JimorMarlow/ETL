@@ -5,16 +5,18 @@
  * Платформа: ESP8266 (NodeMCU v3, D1 Mini Lite), ESP32 (C3, WROOM-32U)
  */
 
-#if defined(ESP8266) || defined(ESP32)
+#include "etl_defines.h"   // ETL_ESP32 / ETL_ESP8266
+
+#if defined(ETL_ESP8266) || defined(ETL_ESP32)
 
 #include "etl_wifi.h"
 #include "etl/etl_settings.h"
 #include "etl/etl_littlefs.h"
 
 // Алиас для типа режима WiFi (разный для ESP8266 и ESP32)
-#if defined(ESP8266)
+#if defined(ETL_ESP8266)
     using wifi_mode_type_t = WiFiMode_t;
-#elif defined(ESP32)
+#elif defined(ETL_ESP32)
     using wifi_mode_type_t = wifi_mode_t;
 #endif
 
@@ -551,7 +553,7 @@ namespace etl
 
         String manager::get_encryption_type(uint8_t type) const
         {
-#if defined(ESP8266)
+#if defined(ETL_ESP8266)
             switch (type)
             {
                 case ENC_TYPE_NONE: return "Open";
@@ -561,7 +563,7 @@ namespace etl
                 case ENC_TYPE_AUTO: return "WPA/WPA2";
                 default: return "Unknown";
             }
-#elif defined(ESP32)
+#elif defined(ETL_ESP32)
             switch (type)
             {
                 case WIFI_AUTH_OPEN: return "Open";

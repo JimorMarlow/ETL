@@ -1,3 +1,5 @@
+#include "etl_defines.h"   // ETL_ESP32 / ETL_ESP8266
+
 #include "etl_test.h"
 #include "etl_optional.h"
 #include "etl_math.h"
@@ -1031,37 +1033,37 @@ namespace unittest {
         const char* path = "/test.txt";
 
         // Проверяем существование файла и удаляем если есть
-#ifdef ESP32
+#if defined(ETL_ESP32)
         if (LittleFS.exists(path)) {
             TEST_EQUAL(LittleFS.remove(path), true, "Failed to delete existing test file");
         }
-#elif ESP8266
+#elif defined(ETL_ESP8266)
         if (LittleFS.exists(path)) {
             TEST_EQUAL(LittleFS.remove(path), true, "Failed to delete existing test file");
         }
-#endif//ESP32-ESP8266
+#endif//ETL_ESP32-ETL_ESP8266
 
         // Создаём тестовый файл
-#ifdef ESP32
+#if defined(ETL_ESP32)
         File write_file = LittleFS.open(path, FILE_WRITE);
         TEST_EQUAL(write_file, true, "Failed to create test file");
         write_file.close();
-#elif ESP8266
+#elif defined(ETL_ESP8266)
         File write_file = LittleFS.open(path, "w");
         TEST_EQUAL(write_file, true, "Failed to create test file");
         write_file.close();
-#endif//ESP32-ESP8266
+#endif//ETL_ESP32-ETL_ESP8266
 
         // Проверяем чтение файла
-#ifdef ESP32
+#if defined(ETL_ESP32)
         File read_file = LittleFS.open(path, FILE_READ);
         TEST_EQUAL(read_file, true, "Failed to read test file");
         read_file.close();
-#elif ESP8266
+#elif defined(ETL_ESP8266)
         File read_file = LittleFS.open(path, "r");
         TEST_EQUAL(read_file, true, "Failed to read test file");
         read_file.close();
-#endif//ESP32-ESP8266
+#endif//ETL_ESP32-ETL_ESP8266
 
         return "";  // no errors
     }
