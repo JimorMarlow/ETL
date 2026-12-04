@@ -117,9 +117,11 @@ Even a one-line answer, an error report or a question starts with it.
 
 - Minimal diff: same style, same names; never reformat someone else's file wholesale.
 - Comments — to the point and in Russian; do not comment the obvious.
-- Never commit or push to git yourself. On request, prepare a commit message (short, in Russian,
-  in the style of the history: `v1.1.0 feat: API core ESP32 3.x upgrade`) and show it — the user
+- Never commit or push to git yourself. On request, prepare a commit message and show it — the user
   pushes it after review.
+- Language split: `README.md` history and code comments are in Russian, **commit messages are in
+  English** — subject `vX.Y.Z area: what changed`, then the details (older commits are Russian;
+  that is legacy, do not copy it).
 
 ## Workflow
 
