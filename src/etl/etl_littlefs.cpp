@@ -17,10 +17,12 @@ namespace etl
         {
 #if defined(ETL_ESP32)
             // На пустой (заводской) или повреждённой ФС IDF печатает ошибки монтирования.
-            // Это штатная ситуация, итог сообщаем сами, поэтому лог esp_littlefs на время попытки гасим.
+            // Это штатная ситуация, итог сообщаем сами, поэтому на время попытки гасим лог
+            // esp_littlefs и возвращаем прежний уровень тега обратно, чтобы не затирать настройки проекта.
+            const esp_log_level_t level = esp_log_level_get("esp_littlefs");
             esp_log_level_set("esp_littlefs", ESP_LOG_NONE);
             const bool result = LittleFS.begin(false);
-            esp_log_level_set("esp_littlefs", ESP_LOG_ERROR);
+            esp_log_level_set("esp_littlefs", level);
             return result;
 #elif defined(ETL_ESP8266)
             return LittleFS.begin();

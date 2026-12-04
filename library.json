@@ -1,6 +1,6 @@
 {
   "name": "ETL",
-  "version": "2.1.2",
+  "version": "2.1.3",
   "description": "Embedded Template Library for Arduino - [another one] lightweight STL-like containers and algorithms for embedded systems",
   "keywords": "etl, stl, template, container, algorithm, embedded, arduino, esp8266, esp32",
   "repository": {
@@ -51,17 +51,7 @@
     "etl/sensor/temperature.h",
     "etl/sensor/ntc_temperature_3950_50K_table.h",
     "etl/tools/stop_watch.h",
-    "etl/tools/strings.h",
-    "etl/etl_espnow.cpp",
-    "etl/etl_led.cpp",
-    "etl/etl_littlefs.cpp",
-    "etl/etl_mqtt.cpp",
-    "etl/etl_settings.cpp",
-    "etl/etl_test.cpp",
-    "etl/etl_webui.cpp",
-    "etl/etl_webui_base.cpp",
-    "etl/etl_webui_settings.cpp",
-    "etl/etl_wifi.cpp"
+    "etl/tools/strings.h"
   ],
   "build": {
     "srcFilter": [
