@@ -106,6 +106,10 @@ Even a one-line answer, an error report or a question starts with it.
 - `library.json`: keep `headers` and `build.srcFilter` (the latter excludes `main.cpp` from the
   export) in sync when adding or removing files — this defines the package contents in the
   PlatformIO Registry.
+- **Never bump the library version without the user's explicit permission.** A version bump means
+  releasing: prepare the code, then ask and wait for a clear "yes" before touching `etl_version.h`.
+  The `README.md` history entry and `sync_version.py` run belong to the same approved step — do not
+  do them ahead of the approval.
 - Version: `src/etl/etl_version.h` is the source of truth; `sync_version.py` (a build pre-script)
   copies it into `library.json`, `library.properties`, `package.json`. PATCH for regular changes,
   MINOR for new features. After changing the version by hand run `python sync_version.py`.

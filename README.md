@@ -42,6 +42,13 @@ Note to Alex Gyver:
 
 ## Version Hystory | История версий
 
+### v2.1.4 mqtt: зависимость espMqttClient объявлена в манифесте (2026-12-04)
+
+- `library.json`: добавлено поле `dependencies` — `bertmelis/espMqttClient@^1.7.3`; PlatformIO
+  ставит её проекту сам, как и прочие зависимости библиотеки
+- раньше `etl_mqtt` включал `<espMqttClient.h>`, но зависимость нигде не была объявлена: проект,
+  которому MQTT не нужен (Moonshine), падал при сборке `etl_mqtt.cpp`, пока библиотеку не добавят руками
+
 ### v2.1.3 littlefs: сохранение уровня лога esp_littlefs (2026-12-04)
 
 - `little_fs::begin()` возвращает тегу `esp_littlefs` прежний уровень лога после пробного монтирования
