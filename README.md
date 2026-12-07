@@ -42,6 +42,15 @@ Note to Alex Gyver:
 
 ## Version Hystory | История версий
 
+### v2.1.5 манифест: все зависимости объявлены (2026-12-07)
+
+- `library.json`: в `dependencies` добавлены `gyverlibs/GTimer`, `gyverlibs/FileData`,
+  `bblanchon/ArduinoJson` (рядом с `bertmelis/espMqttClient` из 2.1.4)
+- проект-потребитель теперь получает их автоматически при подключении ETL: перечислять в своём
+  `lib_deps` больше не нужно
+- версии этих библиотек стали управляемыми из манифеста ETL: менять их в проектах «по месту» нельзя,
+  иначе PlatformIO получит конфликт диапазонов
+
 ### v2.1.4 mqtt: зависимость espMqttClient объявлена в манифесте (2026-12-04)
 
 - `library.json`: добавлено поле `dependencies` — `bertmelis/espMqttClient@^1.7.3`; PlatformIO
