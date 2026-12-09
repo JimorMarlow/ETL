@@ -145,101 +145,56 @@ namespace etl
                 m_config->set_wifi_ssid(ssid);
                 m_config->set_wifi_password(password);
 
-                // Сохранение текущего режима для восстановления
-                WiFiMode_t previous_mode = WiFi.getMode();
+                // Отвечаем сразу, до переключения сети: смена STA рвёт открытые сокеты,
+                // поэтому держать запрос до результата нельзя — клиент не получит даже отказа.
+                // Страница опрашивает /api/status и покажет результат, когда он появится.
+                JsonDocument response_doc;
+                response_doc["success"] = true;
+                response_doc["pending"] = true;
+                response_doc["message"] = "Connecting, check status";
 
-                // Если уже подключены к другой сети — разрываем соединение
-                if (WiFi.status() == WL_CONNECTED) {
-                    Serial.println(F("[WiFiSetup] Already connected, disconnecting from current network..."));
-                    WiFi.disconnect(false);  // false = не стирать настройки из NVS
-                    delay(100);
-                    yield();
-                }
+                String response;
+                serializeJson(response_doc, response);
 
-                // Установка режима AP+STA для подключения
-                // Это позволит точке доступа продолжать работу во время подключения к STA
-                WiFi.mode(WIFI_AP_STA);
+                m_connection_status = connection_status_t::connecting;
+                m_connect_pending = true;
 
-                // Подключение к сети с ожиданием
-                WiFi.begin(m_config->get_wifi_ssid().c_str(), m_config->get_wifi_password().c_str());
-
-                // Ожидание подключения (до 15 секунд)
-                uint32_t start_time = millis();
-                const uint32_t timeout = 15000;
-
-                while (WiFi.status() != WL_CONNECTED && (millis() - start_time) < timeout) {
-                    delay(500);
-                    yield();
-                    // Обработка HTTP запросов во время ожидания
-                    if (m_server) {
-                        m_server->handleClient();
-                    }
-                    Serial.print(F("."));
-                }
-
-                // Проверка результата подключения
-                if (WiFi.status() == WL_CONNECTED) {
-                    Serial.println(F("\n[WiFiSetup] Connected successfully"));
-                    Serial.print(F("[WiFiSetup] IP address: "));
-                    Serial.println(WiFi.localIP());
-                    Serial.print(F("[WiFiSetup] Subnet Mask: "));
-                    Serial.println(WiFi.subnetMask());
-                    Serial.print(F("[WiFiSetup] Gateway IP: "));
-                    Serial.println(WiFi.gatewayIP());
-                    Serial.print(F("[WiFiSetup] DNS IP: "));
-                    Serial.println(WiFi.dnsIP());
-
-                    // Отправка успешного ответа с IP
-                    JsonDocument response_doc;
-                    response_doc["success"] = true;
-                    response_doc["message"] = "Connected successfully";
-                    response_doc["ip"] = WiFi.localIP().toString();
-                    response_doc["ssid"] = ssid;
-
-                    String response;
-                    serializeJson(response_doc, response);
-                    m_server->send(200, "application/json", response);
-
-                    // Возврат в предыдущий режим (AP или AP+STA)
-                    if (previous_mode == WIFI_AP) {
-                        WiFi.mode(WIFI_AP_STA);
-                    }
-                    // Если был WIFI_OFF или WIFI_STA, оставляем как есть
-
-                    m_connection_status = connection_status_t::connected;
-                } else {
-                    Serial.println(F("\n[WiFiSetup] Connection failed"));
-                    m_connection_status = connection_status_t::error;
-
-                    // Отправка ответа с ошибкой
-                    JsonDocument response_doc;
-                    response_doc["success"] = false;
-                    response_doc["message"] = "Connection timeout";
-
-                    String response;
-                    serializeJson(response_doc, response);
-                    m_server->send(200, "application/json", response);
-
-                    // Возврат в предыдущий режим и перезапуск AP
-                    if (previous_mode == WIFI_AP || previous_mode == WIFI_AP_STA) {
-                        WiFi.mode(WIFI_AP);
-                        WiFi.softAP(m_config.has_value() ? m_config->get_ap_ssid().c_str() : "ESP_Device_AP",
-                                    m_config.has_value() ? m_config->get_ap_password().c_str() : "password123");
-                        Serial.println(F("[WiFiSetup] AP restarted after connection failure"));
-                    } else if (previous_mode == WIFI_OFF) {
-                        // Если WiFi был выключен, включаем AP для продолжения настройки
-                        WiFi.mode(WIFI_AP);
-                        WiFi.softAP(m_config.has_value() ? m_config->get_ap_ssid().c_str() : "ESP_Device_AP",
-                                    m_config.has_value() ? m_config->get_ap_password().c_str() : "password123");
-                        Serial.println(F("[WiFiSetup] AP started after connection failure"));
-                    } else {
-                        // previous_mode == WIFI_STA - остаемся в STA
-                        WiFi.mode(previous_mode);
-                    }
-                }
+                m_server->send(200, "application/json", response);
             } else {
                 send_error_response("No data provided");
             }
+        }
+
+        void server_setup::tick()
+        {
+            if (m_connect_pending) {
+                m_connect_pending = false;
+                apply_pending_connection();
+            }
+
+            web_server_base_t::tick();
+        }
+
+        void server_setup::apply_pending_connection()
+        {
+            if (!m_config.has_value()) return;
+
+            String ssid = m_config->get_wifi_ssid();
+            String password = m_config->get_wifi_password();
+            if (ssid.length() == 0) return;
+
+            Serial.printf("[WiFiSetup] Applying connection to %s\n", ssid.c_str());
+
+            if (WiFi.status() == WL_CONNECTED) {
+                Serial.println(F("[WiFiSetup] Already connected, disconnecting from current network..."));
+                WiFi.disconnect(false);  // false = не стирать настройки из NVS
+                delay(100);
+                yield();
+            }
+
+            // AP остаётся: через неё страница продолжает опрашивать /api/status
+            WiFi.mode(WIFI_AP_STA);
+            WiFi.begin(ssid.c_str(), password.c_str());
         }
 
         void server_setup::handle_api_disconnect()

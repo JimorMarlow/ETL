@@ -7,7 +7,7 @@
 
 #define ETL_VERSION_MAJOR 2
 #define ETL_VERSION_MINOR 1
-#define ETL_VERSION_PATCH 5
+#define ETL_VERSION_PATCH 6
 
 // Хелпер для stringify
 #define ETL_STRINGIFY_HELPER(x) #x

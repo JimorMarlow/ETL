@@ -61,8 +61,13 @@ namespace etl
              */
             virtual ~server_setup() = default;
 
+            /**
+             * @brief Обслуживание: до отправки запросов выполняет отложенное подключение
+             */
+            virtual void tick() override;
+
         protected:
-            
+
             /**
              * @brief Запуск HTTP сервера
              */
@@ -127,6 +132,14 @@ namespace etl
              * @brief Обработчик API сохранения настроек интерфейса
              */
             virtual void handle_api_ui_settings();
+
+        private:
+            bool m_connect_pending = false;
+
+            /**
+             * @brief Подключение к сети, отложенное до конца текущего запроса
+             */
+            void apply_pending_connection();
 
         };
 

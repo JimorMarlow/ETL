@@ -670,6 +670,21 @@ namespace etl
             }
             connectionError = false;
         }
+        // Опрос /api/status, пока сервер доделывает подключение (ответ "pending")
+        async function waitForConnection(timeoutMs) {
+            const deadline = Date.now() + timeoutMs;
+            while (Date.now() < deadline) {
+                await new Promise(resolve => setTimeout(resolve, 1000));
+                try {
+                    const response = await fetch('/api/status');
+                    const status = await response.json();
+                    if (status.connected) return status;
+                } catch (e) {
+                    // HTTP-сервер мог перезапуститься — это не повод сдаваться
+                }
+            }
+            return null;
+        }
         async function connectToNetwork(index) {
             if (selectedNetwork === null) { alert(translations[currentLang].error_no_network); return; }
             const network = networks[selectedNetwork];
@@ -691,9 +706,9 @@ namespace etl
             hideConnectionError();
 
             try {
-                // Таймаут 25 секунд на подключение
+                // Таймаут 40 секунд: сервер сам ждёт подключения до 30 секунд
                 const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 25000);
+                const timeoutId = setTimeout(() => controller.abort(), 40000);
 
                 console.log('[WiFiSetup] Starting fetch to /api/connect...');
 
@@ -708,7 +723,19 @@ namespace etl
                 console.log('[WiFiSetup] Response received:', response.status);
 
                 const data = await response.json();
-                if (data.success) {
+                if (data.pending) {
+                    // Сервер выполняет подключение в фоне: дожидаемся опросом /api/status
+                    const status = await waitForConnection(30000);
+                    if (status) {
+                        network.connected = true;
+                        isConnected = true;
+                        setStatus('connected', `${network.ssid} • ${status.ip}`);
+                        await new Promise(resolve => setTimeout(resolve, 500));
+                        renderNetworks();
+                        return;
+                    }
+                }
+                if (data.success && !data.pending) {
                     // Успешное подключение
                     network.connected = true;
                     isConnected = true;

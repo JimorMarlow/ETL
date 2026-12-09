@@ -254,40 +254,6 @@ namespace etl
 
             // Обновление статуса подключения
             update_connection_status();
-
-            // Перезапуск HTTP сервера после подключения к STA (если нужно)
-            static bool http_server_restarted = false;
-            static uint32_t connection_time = 0;
-
-            if (is_connected() && !http_server_restarted) {
-                // Запоминаем время подключения для задержки
-                if (connection_time == 0) {
-                    connection_time = millis();
-                }
-
-                // Ждем 5 секунд после подключения перед перезапуском сервера
-                // Это даст время клиенту получить ответ и завершить текущие запросы
-                // Клиент успеет получить ответ и перерисовать UI
-                if (millis() - connection_time > 5000) {
-                    Serial.println(F("[WiFiSetup] Restarting HTTP server after STA connection..."));
-
-                    // Перезапуск сервера в режиме AP+STA
-                    if (m_server) {
-                        m_server->stop();
-                        m_server.reset();
-                    }
-                    start_http_server();
-
-                    http_server_restarted = true;
-                    connection_time = 0;
-                }
-            }
-
-            // Сброс флага при отключении
-            if (!is_connected()) {
-                http_server_restarted = false;
-                connection_time = 0;
-            }
         }
 
         void web_server_base_t::handle_client()
